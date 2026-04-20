@@ -4,18 +4,23 @@ import { EventForm } from "./components/EventForm";
 import { Timeline } from "./components/Timeline";
 import { Toolbar } from "./components/Toolbar";
 import { defaultEvents } from "./data/defaultEvents";
-import { createUserEvent, sortEvents } from "./lib/timeline";
-import { loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
+import { createUserEvent, parseImportedEvents, sortEvents } from "./lib/timeline";
+import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
 import type { EventInput, UserTimelineEvent, ViewMode } from "./types";
 
 const savedState = loadSavedState();
+
+type ToolMessage = {
+  tone: "success" | "error";
+  text: string;
+};
 
 export default function App() {
   const [userEvents, setUserEvents] = useState<UserTimelineEvent[]>(savedState.events);
   const [viewMode, setViewMode] = useState<ViewMode>(savedState.viewMode);
   const [selectedEventId, setSelectedEventId] = useState<string>(defaultEvents[0]?.id ?? "");
   const [formError, setFormError] = useState("");
-  const [statusMessage, setStatusMessage] = useState("");
+  const [toolMessage, setToolMessage] = useState<ToolMessage | null>(null);
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
   const selectedEvent = events.find((event) => event.id === selectedEventId) ?? events[0];
@@ -39,8 +44,57 @@ export default function App() {
     setUserEvents((current) => sortEvents([...current, result.value]));
     setSelectedEventId(result.value.id);
     setFormError("");
-    setStatusMessage(`${result.value.title} 사건을 연표에 추가했습니다.`);
+    setToolMessage({ tone: "success", text: `${result.value.title} 사건을 연표에 추가했습니다.` });
     return true;
+  }
+
+  async function handleImportFile(file: File) {
+    try {
+      const text = await file.text();
+      const result = parseImportedEvents(text);
+
+      if (!result.ok) {
+        setToolMessage({ tone: "error", text: result.message });
+        return;
+      }
+
+      setUserEvents(result.value);
+      setSelectedEventId(result.value[0]?.id ?? defaultEvents[0]?.id ?? "");
+      setToolMessage({ tone: "success", text: `${result.value.length}개의 사건을 가져왔습니다.` });
+    } catch {
+      setToolMessage({ tone: "error", text: "JSON 파일을 읽을 수 없습니다. 파일을 다시 확인해 주세요." });
+    }
+  }
+
+  function handleExport() {
+    const payload = buildExportPayload(userEvents);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `history-timeline-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setToolMessage({ tone: "success", text: "우리 반 연표 JSON 파일을 내보냈습니다." });
+  }
+
+  function handleReset() {
+    if (userEvents.length === 0) {
+      setToolMessage({ tone: "success", text: "초기화할 학생 추가 사건이 없습니다." });
+      return;
+    }
+
+    const confirmed = window.confirm("학생이 추가한 사건을 모두 지울까요?");
+    if (!confirmed) {
+      setToolMessage({ tone: "success", text: "초기화를 취소했습니다." });
+      return;
+    }
+
+    setUserEvents([]);
+    setSelectedEventId(defaultEvents[0]?.id ?? "");
+    setToolMessage({ tone: "success", text: "학생이 추가한 사건을 초기화했습니다." });
   }
 
   return (
@@ -54,12 +108,20 @@ export default function App() {
             보세요.
           </p>
         </div>
-        <Toolbar viewMode={viewMode} onViewModeChange={setViewMode} />
+        <Toolbar
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          onExport={handleExport}
+          onImportFile={handleImportFile}
+          onReset={handleReset}
+        />
       </header>
 
-      <p className="sr-only" aria-live="polite">
-        {statusMessage}
-      </p>
+      {toolMessage ? (
+        <p className={`tool-message ${toolMessage.tone}`} role={toolMessage.tone === "error" ? "alert" : "status"}>
+          {toolMessage.text}
+        </p>
+      ) : null}
 
       <div className="workspace-grid">
         <EventForm errorMessage={formError} onSubmit={handleAddEvent} />

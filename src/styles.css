@@ -116,6 +116,8 @@ h3 {
 }
 
 .toolbar {
+  display: grid;
+  gap: 10px;
   flex: 0 0 auto;
 }
 
@@ -152,6 +154,70 @@ h3 {
   background: #0f766e;
   color: #ffffff;
   box-shadow: 0 8px 20px rgba(15, 118, 110, 0.25);
+}
+
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.secondary-button,
+.danger-button {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-weight: 850;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    transform 160ms ease;
+}
+
+.secondary-button {
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  background: rgba(255, 255, 255, 0.86);
+  color: #0f5f57;
+}
+
+.secondary-button:hover {
+  border-color: rgba(15, 118, 110, 0.42);
+  background: #e8f6f2;
+  transform: translateY(-1px);
+}
+
+.danger-button {
+  border: 1px solid rgba(185, 28, 28, 0.24);
+  background: #fff3f1;
+  color: #9f1239;
+}
+
+.danger-button:hover {
+  border-color: rgba(185, 28, 28, 0.42);
+  background: #ffe4df;
+  transform: translateY(-1px);
+}
+
+.tool-message {
+  margin: -10px 0 18px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.tool-message.success {
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  background: #e8f6f2;
+  color: #0f5f57;
+}
+
+.tool-message.error {
+  border: 1px solid #f0b7a8;
+  background: #fff1ec;
+  color: #9a3412;
 }
 
 .workspace-grid {
@@ -531,8 +597,17 @@ h3 {
     width: 100%;
   }
 
+  .toolbar-actions {
+    justify-content: stretch;
+  }
+
   .segment-button {
     flex: 1 1 0;
+  }
+
+  .secondary-button,
+  .danger-button {
+    flex: 1 1 140px;
   }
 
   .timeline-list[data-view-mode="horizontal"] {

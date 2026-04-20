@@ -1,11 +1,27 @@
+import { useId, useRef } from "react";
 import type { ViewMode } from "../types";
 
 type ToolbarProps = {
   viewMode: ViewMode;
   onViewModeChange: (viewMode: ViewMode) => void;
+  onExport: () => void;
+  onImportFile: (file: File) => void;
+  onReset: () => void;
 };
 
-export function Toolbar({ viewMode, onViewModeChange }: ToolbarProps) {
+export function Toolbar({ viewMode, onViewModeChange, onExport, onImportFile, onReset }: ToolbarProps) {
+  const importInputId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+
+    if (file) {
+      onImportFile(file);
+      event.target.value = "";
+    }
+  }
+
   return (
     <section className="toolbar" aria-label="연표 보기 설정">
       <div className="segmented-control" aria-label="연표 방향">
@@ -24,6 +40,27 @@ export function Toolbar({ viewMode, onViewModeChange }: ToolbarProps) {
           onClick={() => onViewModeChange("vertical")}
         >
           세로 보기
+        </button>
+      </div>
+      <div className="toolbar-actions">
+        <input
+          id={importInputId}
+          ref={fileInputRef}
+          className="sr-only"
+          type="file"
+          name="timelineImport"
+          accept="application/json,.json"
+          aria-label="JSON 가져오기"
+          onChange={handleFileChange}
+        />
+        <button type="button" className="secondary-button" onClick={() => fileInputRef.current?.click()}>
+          JSON 가져오기
+        </button>
+        <button type="button" className="secondary-button" onClick={onExport}>
+          JSON 내보내기
+        </button>
+        <button type="button" className="danger-button" onClick={onReset}>
+          초기화
         </button>
       </div>
     </section>
