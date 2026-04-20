@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { createUserEvent, parseImportedEvents, sortEvents, validateEventInput } from "./timeline";
+import type { TimelineEvent } from "../types";
 
 describe("sortEvents", () => {
   it("sorts events by year and then title", () => {
-    const events = [
-      { id: "c", year: 1446, title: "훈민정음 반포", description: "반포" },
-      { id: "a", year: 1392, title: "조선 건국", description: "건국" },
-      { id: "b", year: 1443, title: "훈민정음 창제", description: "창제" }
+    const events: TimelineEvent[] = [
+      { id: "c", year: 1446, title: "훈민정음 반포", description: "반포", source: "default" },
+      { id: "a", year: 1392, title: "조선 건국", description: "건국", source: "default" },
+      { id: "b", year: 1443, title: "훈민정음 창제", description: "창제", source: "default" }
     ];
 
     expect(sortEvents(events).map((event) => event.id)).toEqual(["a", "b", "c"]);
   });
 
   it("does not mutate the original array", () => {
-    const events = [
-      { id: "late", year: 1600, title: "늦은 사건", description: "뒤" },
-      { id: "early", year: 1400, title: "이른 사건", description: "앞" }
+    const events: TimelineEvent[] = [
+      { id: "late", year: 1600, title: "늦은 사건", description: "뒤", source: "default" },
+      { id: "early", year: 1400, title: "이른 사건", description: "앞", source: "default" }
     ];
 
     sortEvents(events);
