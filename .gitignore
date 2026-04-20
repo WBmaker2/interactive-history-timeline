@@ -1,6 +1,7 @@
 .superpowers/
 .playwright-cli/
 node_modules/
+.vite/
 dist/
 coverage/
 .DS_Store
