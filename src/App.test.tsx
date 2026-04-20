@@ -74,7 +74,9 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "사건 추가" }));
 
     const file = new File(["{bad json"], "bad.json", { type: "application/json" });
-    await user.upload(screen.getByLabelText("JSON 가져오기"), file);
+    const fileInput = document.querySelector<HTMLInputElement>('input[name="timelineImport"]');
+    expect(fileInput).not.toBeNull();
+    await user.upload(fileInput!, file);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("JSON 파일을 읽을 수 없습니다");
     expect(screen.getByRole("button", { name: /측우기 정리/ })).toBeInTheDocument();

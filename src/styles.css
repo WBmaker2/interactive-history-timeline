@@ -73,6 +73,7 @@ h3 {
   color: #10251f;
   letter-spacing: 0;
   text-wrap: balance;
+  word-break: keep-all;
 }
 
 .app-shell {
@@ -104,6 +105,7 @@ h3 {
   color: #43534d;
   font-size: 1.05rem;
   text-wrap: pretty;
+  word-break: keep-all;
 }
 
 .eyebrow {
@@ -475,6 +477,7 @@ h3 {
   font-size: 1.04rem;
   font-weight: 900;
   overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .timeline-description {
@@ -523,6 +526,7 @@ h3 {
   margin-bottom: 0;
   font-size: 1.55rem;
   overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .detail-card p {
@@ -556,6 +560,10 @@ h3 {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+.file-input-hidden {
+  display: none;
 }
 
 @media (max-width: 1120px) {

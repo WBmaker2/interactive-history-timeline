@@ -46,11 +46,14 @@ export function Toolbar({ viewMode, onViewModeChange, onExport, onImportFile, on
         <input
           id={importInputId}
           ref={fileInputRef}
-          className="sr-only"
+          className="file-input-hidden"
           type="file"
           name="timelineImport"
           accept="application/json,.json"
-          aria-label="JSON 가져오기"
+          aria-hidden="true"
+          aria-label="JSON 파일 선택"
+          autoComplete="off"
+          tabIndex={-1}
           onChange={handleFileChange}
         />
         <button type="button" className="secondary-button" onClick={() => fileInputRef.current?.click()}>
