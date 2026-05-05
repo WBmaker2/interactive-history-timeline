@@ -4,12 +4,20 @@ import type { ViewMode } from "../types";
 type ToolbarProps = {
   viewMode: ViewMode;
   onViewModeChange: (viewMode: ViewMode) => void;
+  onExportStarter: () => void;
   onExport: () => void;
   onImportFile: (file: File) => void;
   onReset: () => void;
 };
 
-export function Toolbar({ viewMode, onViewModeChange, onExport, onImportFile, onReset }: ToolbarProps) {
+export function Toolbar({
+  viewMode,
+  onViewModeChange,
+  onExportStarter,
+  onExport,
+  onImportFile,
+  onReset
+}: ToolbarProps) {
   const importInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,6 +66,9 @@ export function Toolbar({ viewMode, onViewModeChange, onExport, onImportFile, on
         />
         <button type="button" className="secondary-button" onClick={() => fileInputRef.current?.click()}>
           JSON 가져오기
+        </button>
+        <button type="button" className="secondary-button" onClick={onExportStarter}>
+          예시 JSON 받기
         </button>
         <button type="button" className="secondary-button" onClick={onExport}>
           JSON 내보내기

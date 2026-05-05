@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
+import { ClassSummary } from "./components/ClassSummary";
 import { EventDetailPanel } from "./components/EventDetailPanel";
 import { EventForm } from "./components/EventForm";
 import { Timeline } from "./components/Timeline";
 import { Toolbar } from "./components/Toolbar";
 import { defaultEvents } from "./data/defaultEvents";
+import { buildStarterLessonPayload } from "./lib/lessonPack";
 import { createUserEvent, parseImportedEvents, sortEvents } from "./lib/timeline";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
-import type { EventInput, UserTimelineEvent, ViewMode } from "./types";
+import type { EventInput, ExportPayload, UserTimelineEvent, ViewMode } from "./types";
 
 const savedState = loadSavedState();
 
@@ -58,6 +60,14 @@ export default function App() {
         return;
       }
 
+      if (userEvents.length > 0) {
+        const confirmed = window.confirm("가져온 JSON으로 학생 추가 사건을 바꿀까요?");
+        if (!confirmed) {
+          setToolMessage({ tone: "success", text: "가져오기를 취소했습니다." });
+          return;
+        }
+      }
+
       setUserEvents(result.value);
       setSelectedEventId(result.value[0]?.id ?? defaultEvents[0]?.id ?? "");
       setToolMessage({ tone: "success", text: `${result.value.length}개의 사건을 가져왔습니다.` });
@@ -68,16 +78,25 @@ export default function App() {
 
   function handleExport() {
     const payload = buildExportPayload(userEvents);
+    downloadJsonPayload(payload, `history-timeline-${new Date().toISOString().slice(0, 10)}.json`);
+    setToolMessage({ tone: "success", text: "우리 반 연표 JSON 파일을 내보냈습니다." });
+  }
+
+  function handleExportStarter() {
+    downloadJsonPayload(buildStarterLessonPayload(), "history-timeline-starter.json");
+    setToolMessage({ tone: "success", text: "예시 JSON 파일을 준비했습니다." });
+  }
+
+  function downloadJsonPayload(payload: ExportPayload, filename: string) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `history-timeline-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = filename;
     document.body.append(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    setToolMessage({ tone: "success", text: "우리 반 연표 JSON 파일을 내보냈습니다." });
   }
 
   function handleReset() {
@@ -111,11 +130,14 @@ export default function App() {
         <Toolbar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
+          onExportStarter={handleExportStarter}
           onExport={handleExport}
           onImportFile={handleImportFile}
           onReset={handleReset}
         />
       </header>
+
+      <ClassSummary events={events} selectedEvent={selectedEvent} userEventCount={userEvents.length} />
 
       {toolMessage ? (
         <p className={`tool-message ${toolMessage.tone}`} role={toolMessage.tone === "error" ? "alert" : "status"}>
