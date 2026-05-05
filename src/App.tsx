@@ -5,27 +5,44 @@ import { EventForm } from "./components/EventForm";
 import { Timeline } from "./components/Timeline";
 import { Toolbar } from "./components/Toolbar";
 import { defaultEvents } from "./data/defaultEvents";
-import { buildStarterLessonPayload } from "./lib/lessonPack";
+import { buildStarterLessonPayload, getStarterLessonPacks } from "./lib/lessonPack";
 import { createUserEvent, parseImportedEvents, sortEvents } from "./lib/timeline";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
 import type { EventInput, ExportPayload, UserTimelineEvent, ViewMode } from "./types";
-
-const savedState = loadSavedState();
 
 type ToolMessage = {
   tone: "success" | "error";
   text: string;
 };
 
+const TEACHER_GUIDE_URL =
+  "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
+
 export default function App() {
-  const [userEvents, setUserEvents] = useState<UserTimelineEvent[]>(savedState.events);
-  const [viewMode, setViewMode] = useState<ViewMode>(savedState.viewMode);
+  const starterPacks = useMemo(() => getStarterLessonPacks(), []);
+  const [starterPackId, setStarterPackId] = useState(() => {
+    return starterPacks[0]?.id ?? "joseon-foundation";
+  });
+  const [initialSavedState] = useState(() => loadSavedState());
+  const [userEvents, setUserEvents] = useState<UserTimelineEvent[]>(initialSavedState.events);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialSavedState.viewMode);
   const [selectedEventId, setSelectedEventId] = useState<string>(defaultEvents[0]?.id ?? "");
   const [formError, setFormError] = useState("");
   const [toolMessage, setToolMessage] = useState<ToolMessage | null>(null);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [formResetVersion, setFormResetVersion] = useState(0);
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
   const selectedEvent = events.find((event) => event.id === selectedEventId) ?? events[0];
+  const editingEvent = editingEventId ? userEvents.find((event) => event.id === editingEventId) : null;
+  const editingInput = useMemo(() => buildEditableInput(editingEvent), [editingEvent]);
+  const formResetKey = `${editingEventId ?? "add"}:${formResetVersion}`;
+
+  useEffect(() => {
+    if (selectedEventId && !events.some((event) => event.id === selectedEventId)) {
+      setSelectedEventId(defaultEvents[0]?.id ?? "");
+    }
+  }, [events, selectedEventId]);
 
   useEffect(() => {
     saveEvents(userEvents);
@@ -35,7 +52,7 @@ export default function App() {
     saveViewMode(viewMode);
   }, [viewMode]);
 
-  function handleAddEvent(input: EventInput): boolean {
+  function handleSubmitEvent(input: EventInput): boolean {
     const result = createUserEvent(input);
 
     if (!result.ok) {
@@ -43,11 +60,94 @@ export default function App() {
       return false;
     }
 
+    if (editingEventId) {
+      setUserEvents((current) =>
+        sortEvents(
+          current.map((event) =>
+            event.id === editingEventId
+              ? {
+                  ...event,
+                  ...result.value,
+                  id: editingEventId
+                }
+              : event
+          )
+        )
+      );
+
+      setSelectedEventId(editingEventId);
+      setEditingEventId(null);
+      setFormError("");
+      setToolMessage({ tone: "success", text: `${result.value.title} 사건을 수정했습니다.` });
+      return true;
+    }
+
     setUserEvents((current) => sortEvents([...current, result.value]));
     setSelectedEventId(result.value.id);
     setFormError("");
     setToolMessage({ tone: "success", text: `${result.value.title} 사건을 연표에 추가했습니다.` });
     return true;
+  }
+
+  function handleEdit(eventId: string) {
+    const eventToEdit = userEvents.find((event) => event.id === eventId);
+    if (eventToEdit) {
+      setEditingEventId(eventId);
+      setFormError("");
+      setToolMessage(null);
+    }
+  }
+
+  function handleCancelEdit() {
+    setEditingEventId(null);
+    setFormError("");
+  }
+
+  function handleDelete(eventId: string) {
+    if (!userEvents.some((event) => event.id === eventId)) {
+      setToolMessage({ tone: "error", text: "학생 추가 사건만 삭제할 수 있습니다." });
+      return;
+    }
+
+    const selectedIndex = events.findIndex((event) => event.id === eventId);
+
+    if (!window.confirm("정말 이 학생 추가 사건을 삭제할까요?")) {
+      setToolMessage({ tone: "success", text: "삭제를 취소했습니다." });
+      return;
+    }
+
+    const nextUserEvents = userEvents.filter((event) => event.id !== eventId);
+    const nextEvents = sortEvents([...defaultEvents, ...nextUserEvents]);
+    const nextSelectedEvent = nextEvents[selectedIndex] ?? defaultEvents[0] ?? nextEvents[0];
+
+    setUserEvents(nextUserEvents);
+    setEditingEventId(null);
+    setSelectedEventId(nextSelectedEvent?.id ?? defaultEvents[0]?.id ?? "");
+    setToolMessage({ tone: "success", text: "선택한 사건을 삭제했습니다." });
+  }
+
+  function buildEditableInput(event?: UserTimelineEvent | null): EventInput {
+    if (!event) {
+      return {
+        year: "",
+        title: "",
+        description: "",
+        imageUrl: "",
+        groupName: "",
+        groupColor: "blue",
+        category: ""
+      };
+    }
+
+    return {
+      year: String(event.year),
+      title: event.title,
+      description: event.description,
+      imageUrl: event.imageUrl ?? "",
+      groupName: event.groupName ?? "",
+      groupColor: event.groupColor ?? "blue",
+      category: event.category ?? ""
+    };
   }
 
   async function handleImportFile(file: File) {
@@ -68,6 +168,8 @@ export default function App() {
         }
       }
 
+      setEditingEventId(null);
+      setFormResetVersion((version) => version + 1);
       setUserEvents(result.value);
       setSelectedEventId(result.value[0]?.id ?? defaultEvents[0]?.id ?? "");
       setToolMessage({ tone: "success", text: `${result.value.length}개의 사건을 가져왔습니다.` });
@@ -83,7 +185,7 @@ export default function App() {
   }
 
   function handleExportStarter() {
-    downloadJsonPayload(buildStarterLessonPayload(), "history-timeline-starter.json");
+    downloadJsonPayload(buildStarterLessonPayload(starterPackId), "history-timeline-starter.json");
     setToolMessage({ tone: "success", text: "예시 JSON 파일을 준비했습니다." });
   }
 
@@ -101,6 +203,11 @@ export default function App() {
 
   function handleReset() {
     if (userEvents.length === 0) {
+      setEditingEventId(null);
+      setViewMode("horizontal");
+      setSelectedEventId(defaultEvents[0]?.id ?? "");
+      setFormError("");
+      setFormResetVersion((version) => version + 1);
       setToolMessage({ tone: "success", text: "초기화할 학생 추가 사건이 없습니다." });
       return;
     }
@@ -112,22 +219,47 @@ export default function App() {
     }
 
     setUserEvents([]);
+    setEditingEventId(null);
+    setViewMode("horizontal");
     setSelectedEventId(defaultEvents[0]?.id ?? "");
+    setFormError("");
+    setFormResetVersion((version) => version + 1);
     setToolMessage({ tone: "success", text: "학생이 추가한 사건을 초기화했습니다." });
+  }
+
+  function handleSelectEvent(eventId: string) {
+    setSelectedEventId(eventId);
+    setEditingEventId(null);
   }
 
   return (
     <main className="app-shell">
       <header className="app-header">
-        <div>
+        <div className="app-header-copy">
           <p className="eyebrow">5~6학년 사회 역사</p>
           <h1>타임머신 슝슝 우리 반 디지털 역사 연표</h1>
           <p className="header-copy">
             조선의 건국부터 병자호란까지 주요 사건을 살펴보고, 모둠에서 조사한 사건을 직접 더해
             보세요.
           </p>
+          <a
+            className="teacher-guide-link"
+            href={TEACHER_GUIDE_URL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="교사용 수업 가이드 바로가기"
+          >
+            교사용 수업 가이드
+          </a>
+          <p className="collaboration-roadmap-note">
+            현재 버전은 연표 데이터가 이 기기의 브라우저(localStorage)에만 저장됩니다. 다음 단계에서는
+            교사방 생성 후 조인 코드로 실시간 공동 연표 협업을 제공할 예정입니다.
+          </p>
         </div>
         <Toolbar
+          starterPackId={starterPackId}
+          starterPacks={starterPacks}
+          onStarterPackChange={setStarterPackId}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           onExportStarter={handleExportStarter}
@@ -146,14 +278,25 @@ export default function App() {
       ) : null}
 
       <div className="workspace-grid">
-        <EventForm errorMessage={formError} onSubmit={handleAddEvent} />
+        <EventForm
+          errorMessage={formError}
+          initialInput={editingInput}
+          resetKey={formResetKey}
+          mode={editingEventId ? "edit" : "add"}
+          onCancel={editingEventId ? handleCancelEdit : undefined}
+          onSubmit={handleSubmitEvent}
+        />
         <Timeline
           events={events}
           selectedEventId={selectedEvent?.id ?? ""}
           viewMode={viewMode}
-          onSelectEvent={setSelectedEventId}
+          onSelectEvent={handleSelectEvent}
         />
-        <EventDetailPanel event={selectedEvent} />
+        <EventDetailPanel
+          event={selectedEvent}
+          onEdit={selectedEvent?.source === "user" ? () => handleEdit(selectedEvent.id) : undefined}
+          onDelete={selectedEvent?.source === "user" ? () => handleDelete(selectedEvent.id) : undefined}
+        />
       </div>
     </main>
   );

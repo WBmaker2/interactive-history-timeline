@@ -2,23 +2,30 @@ import { useId, useRef } from "react";
 import type { ViewMode } from "../types";
 
 type ToolbarProps = {
+  starterPackId: string;
+  starterPacks: { id: string; title: string }[];
   viewMode: ViewMode;
   onViewModeChange: (viewMode: ViewMode) => void;
-  onExportStarter: () => void;
+  onExportStarter: (packId: string) => void;
   onExport: () => void;
   onImportFile: (file: File) => void;
   onReset: () => void;
+  onStarterPackChange: (packId: string) => void;
 };
 
 export function Toolbar({
+  starterPackId,
+  starterPacks,
   viewMode,
   onViewModeChange,
   onExportStarter,
   onExport,
   onImportFile,
-  onReset
+  onReset,
+  onStarterPackChange
 }: ToolbarProps) {
   const importInputId = useId();
+  const starterPackSelectId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -67,14 +74,29 @@ export function Toolbar({
         <button type="button" className="secondary-button" onClick={() => fileInputRef.current?.click()}>
           JSON 가져오기
         </button>
-        <button type="button" className="secondary-button" onClick={onExportStarter}>
+        <label htmlFor={starterPackSelectId} className="sr-only">
+          예시 JSON 주제
+        </label>
+        <select
+          id={starterPackSelectId}
+          className="starter-pack-select secondary-button"
+          value={starterPackId}
+          onChange={(event) => onStarterPackChange(event.target.value)}
+        >
+          {starterPacks.map((pack) => (
+            <option key={pack.id} value={pack.id}>
+              {pack.title}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="secondary-button" onClick={() => onExportStarter(starterPackId)}>
           예시 JSON 받기
         </button>
         <button type="button" className="secondary-button" onClick={onExport}>
           JSON 내보내기
         </button>
         <button type="button" className="danger-button" onClick={onReset}>
-          초기화
+          오늘 수업 초기화
         </button>
       </div>
     </section>

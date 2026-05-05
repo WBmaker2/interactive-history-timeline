@@ -53,6 +53,41 @@ describe("validateEventInput", () => {
 
     expect(result.ok).toBe(false);
   });
+
+  it("defaults missing or blank group color to blue", () => {
+    const result = validateEventInput({
+      year: "1450",
+      title: "측우기 정리",
+      description: "과학 문화의 흐름을 살펴봅니다.",
+      imageUrl: "",
+      groupName: "3조",
+      category: "과학",
+      groupColor: ""
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.groupColor).toBe("blue");
+      expect(result.value.groupName).toBe("3조");
+    }
+  });
+
+  it("keeps an explicit valid group color on user input", () => {
+    const result = validateEventInput({
+      year: "1450",
+      title: "측우기 정리",
+      description: "과학 문화의 흐름을 살펴봅니다.",
+      imageUrl: "",
+      groupColor: "violet",
+      groupName: "2조"
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.groupColor).toBe("violet");
+      expect(result.value.groupName).toBe("2조");
+    }
+  });
 });
 
 describe("createUserEvent", () => {
@@ -93,6 +128,37 @@ describe("parseImportedEvents", () => {
     if (result.ok) {
       expect(result.value).toHaveLength(1);
       expect(result.value[0].title).toBe("사건");
+    }
+  });
+
+  it("normalizes invalid imported group colors to blue", () => {
+    const payload = JSON.stringify({
+      app: "interactive-history-timeline",
+      events: [
+        {
+          id: "u1",
+          year: 1500,
+          title: "가져온 사건",
+          description: "가져오기 검사",
+          groupName: "모둠A",
+          groupColor: "invalid-color",
+          category: "문화",
+          source: "user"
+        }
+      ]
+    });
+
+    const result = parseImportedEvents(payload);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value[0]).toMatchObject({
+        id: "u1",
+        title: "가져온 사건",
+        groupName: "모둠A",
+        category: "문화",
+        groupColor: "blue"
+      });
     }
   });
 });

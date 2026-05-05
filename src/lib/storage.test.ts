@@ -2,19 +2,58 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./storage";
 import type { UserTimelineEvent } from "../types";
 
+function ensureLocalStorage(): Storage {
+  const existing = globalThis.localStorage;
+
+  if (typeof existing === "undefined" || typeof existing.clear !== "function") {
+    const values = new Map<string, string>();
+    const fallback: Storage = {
+      getItem: (key) => (values.has(key) ? values.get(key) ?? null : null),
+      setItem: (key, value) => {
+        values.set(key, String(value));
+      },
+      removeItem: (key) => {
+        values.delete(key);
+      },
+      clear: () => {
+        values.clear();
+      },
+      key: (index) => {
+        const keys = [...values.keys()];
+        return keys[index] ?? null;
+      },
+      get length() {
+        return values.size;
+      }
+    };
+
+    Object.defineProperty(globalThis, "localStorage", {
+      value: fallback,
+      configurable: true
+    });
+
+    return fallback;
+  }
+
+  return existing;
+}
+
 const sampleEvents: UserTimelineEvent[] = [
   {
     id: "u1",
     year: 1500,
     title: "사건",
     description: "설명",
+    groupName: "2조",
+    groupColor: "violet",
+    category: "과학",
     source: "user"
   }
 ];
 
 describe("storage", () => {
   beforeEach(() => {
-    localStorage.clear();
+    ensureLocalStorage().clear();
   });
 
   it("saves and loads user events", () => {

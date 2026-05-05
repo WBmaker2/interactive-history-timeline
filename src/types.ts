@@ -2,12 +2,16 @@ export type EventSource = "default" | "user";
 
 export type ViewMode = "horizontal" | "vertical";
 
+export type GroupColor = "blue" | "green" | "amber" | "rose" | "violet" | "slate";
+
 export type TimelineEvent = {
   id: string;
   year: number;
   title: string;
   description: string;
   imageUrl?: string;
+  groupName?: string;
+  groupColor?: GroupColor;
   category?: string;
   source: EventSource;
 };
@@ -21,6 +25,9 @@ export type EventInput = {
   title: string;
   description: string;
   imageUrl: string;
+  groupName?: string;
+  groupColor?: string;
+  category?: string;
 };
 
 export type ImportPayload = {

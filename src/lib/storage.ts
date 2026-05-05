@@ -1,4 +1,5 @@
 import type { ExportPayload, UserTimelineEvent, ViewMode } from "../types";
+import { isGroupColor } from "./timeline";
 import { sortEvents } from "./timeline";
 
 export const USER_EVENTS_STORAGE_KEY = "historyTimeline:userEvents";
@@ -79,6 +80,9 @@ function isUserTimelineEvent(value: unknown): value is UserTimelineEvent {
     typeof event.title === "string" &&
     typeof event.description === "string" &&
     event.source === "user" &&
+    (event.groupName === undefined || typeof event.groupName === "string") &&
+    (event.groupColor === undefined ||
+      (typeof event.groupColor === "string" && isGroupColor(event.groupColor))) &&
     (event.imageUrl === undefined || typeof event.imageUrl === "string") &&
     (event.category === undefined || typeof event.category === "string")
   );

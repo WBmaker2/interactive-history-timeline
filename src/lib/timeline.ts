@@ -1,10 +1,15 @@
-import type { EventInput, Result, TimelineEvent, UserTimelineEvent } from "../types";
+import type { EventInput, GroupColor, Result, TimelineEvent, UserTimelineEvent } from "../types";
+
+const ALLOWED_GROUP_COLORS: GroupColor[] = ["blue", "green", "amber", "rose", "violet", "slate"];
 
 type ValidatedEventInput = {
   year: number;
   title: string;
   description: string;
   imageUrl?: string;
+  groupName?: string;
+  groupColor: GroupColor;
+  category?: string;
 };
 
 export function sortEvents<T extends TimelineEvent>(events: T[]): T[] {
@@ -26,7 +31,10 @@ export function validateEventInput(input: EventInput): Result<ValidatedEventInpu
   const title = input.title.trim();
   const description = input.description.trim();
   const imageUrl = input.imageUrl.trim();
+  const groupName = typeof input.groupName === "string" ? input.groupName.trim() : "";
+  const category = typeof input.category === "string" ? input.category.trim() : "";
   const year = Number(input.year);
+  const groupColor = normalizeGroupColor(input.groupColor);
 
   if (!Number.isInteger(year)) {
     return { ok: false, message: "연도는 숫자로 입력해 주세요." };
@@ -54,6 +62,9 @@ export function validateEventInput(input: EventInput): Result<ValidatedEventInpu
       year,
       title,
       description,
+      groupName: groupName || undefined,
+      groupColor,
+      category: category || undefined,
       ...(imageUrl ? { imageUrl } : {})
     }
   };
@@ -119,12 +130,17 @@ function normalizeImportedEvent(event: unknown): Result<UserTimelineEvent> {
   const description = typeof event.description === "string" ? event.description.trim() : "";
   const imageUrl = typeof event.imageUrl === "string" ? event.imageUrl.trim() : "";
   const category = typeof event.category === "string" ? event.category.trim() : "";
+  const groupName = typeof event.groupName === "string" ? event.groupName.trim() : "";
+  const groupColor = normalizeGroupColor(event.groupColor);
 
   const validation = validateEventInput({
     year: String(year),
     title,
     description,
-    imageUrl
+    imageUrl,
+    groupName,
+    groupColor,
+    category
   });
 
   if (!validation.ok) {
@@ -137,6 +153,8 @@ function normalizeImportedEvent(event: unknown): Result<UserTimelineEvent> {
       id: typeof event.id === "string" && event.id.trim() ? event.id.trim() : createId(),
       ...validation.value,
       ...(category ? { category } : {}),
+      ...(groupName ? { groupName } : {}),
+      ...(groupColor ? { groupColor } : {}),
       source: "user"
     }
   };
@@ -149,6 +167,21 @@ function isHttpUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isGroupColor(value: string): value is GroupColor {
+  return (ALLOWED_GROUP_COLORS as readonly string[]).includes(value);
+}
+
+function normalizeGroupColor(value: unknown): GroupColor {
+  if (typeof value === "string") {
+    const color = value.trim().toLowerCase();
+    if (isGroupColor(color)) {
+      return color;
+    }
+  }
+
+  return "blue";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

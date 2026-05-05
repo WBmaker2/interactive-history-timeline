@@ -3,10 +3,54 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { getStarterLessonPacks } from "./lib/lessonPack";
+
+const TEACHER_GUIDE_URL =
+  "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
+
+function ensureLocalStorage(): Storage {
+  const existing = globalThis.localStorage;
+
+  if (typeof existing === "undefined" || typeof existing.clear !== "function") {
+    const values = new Map<string, string>();
+    const fallback: Storage = {
+      getItem: (key) => (values.has(key) ? values.get(key) ?? null : null),
+      setItem: (key, value) => {
+        values.set(key, String(value));
+      },
+      removeItem: (key) => {
+        values.delete(key);
+      },
+      clear: () => {
+        values.clear();
+      },
+      key: (index) => {
+        const keys = [...values.keys()];
+        return keys[index] ?? null;
+      },
+      get length() {
+        return values.size;
+      }
+    };
+
+    Object.defineProperty(globalThis, "localStorage", {
+      value: fallback,
+      configurable: true
+    });
+
+    return fallback;
+  }
+
+  return existing;
+}
 
 describe("App", () => {
+  function getImportFileInput(): HTMLInputElement {
+    return screen.getByLabelText("JSON 파일 선택", { selector: "input" });
+  }
+
   beforeEach(() => {
-    localStorage.clear();
+    ensureLocalStorage().clear();
     vi.restoreAllMocks();
   });
 
@@ -16,6 +60,29 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: /타임머신 슝슝/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /조선 건국/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /병자호란/ })).toBeInTheDocument();
+  });
+
+  it("links to the teacher activity guide", () => {
+    render(<App />);
+
+    const guideLink = screen.getByRole("link", { name: /교사용 수업 가이드/ });
+    expect(guideLink).toBeInTheDocument();
+    expect(guideLink).toHaveAttribute("href", TEACHER_GUIDE_URL);
+    expect(guideLink).toHaveAttribute("target", "_blank");
+    expect(guideLink).toHaveAttribute("rel", "noreferrer");
+  });
+
+  it("explains current local-device data scope and collaboration roadmap for teachers", () => {
+    render(<App />);
+
+    expect(
+      screen.getByText(
+        /현재 버전은 연표 데이터가 이 기기의 브라우저\(localStorage\)에만 저장됩니다\./i
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/교사방 생성 후 조인 코드로 실시간 공동 연표 협업을 제공할 예정입니다\./i)
+    ).toBeInTheDocument();
   });
 
   it("adds a student event and shows it on the timeline", async () => {
@@ -29,6 +96,29 @@ describe("App", () => {
 
     const timeline = screen.getByRole("list", { name: "역사 연표" });
     expect(within(timeline).getByRole("button", { name: /측우기 정리/ })).toBeInTheDocument();
+  });
+
+  it("adds a student event with group metadata and displays it", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
+    await user.type(screen.getByLabelText("그룹 이름"), "4조");
+    await user.selectOptions(screen.getByLabelText("그룹 색상"), "rose");
+    await user.type(screen.getByLabelText("카테고리"), "과학");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    const timeline = screen.getByRole("list", { name: "역사 연표" });
+    expect(within(timeline).getByText("4조")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /측우기 정리/ }));
+
+    const detail = screen.getByRole("region", { name: "선택한 사건 상세" });
+    expect(within(detail).getByText("4조")).toBeInTheDocument();
+    expect(within(detail).getByText("과학")).toBeInTheDocument();
+    expect(within(detail).getByText("측우기 정리")).toBeInTheDocument();
   });
 
   it("updates the teacher summary when a student event is added", async () => {
@@ -47,6 +137,68 @@ describe("App", () => {
 
     expect(within(summary).getByText("전체 11개")).toBeInTheDocument();
     expect(within(summary).getByText("학생 추가 1개")).toBeInTheDocument();
+  });
+
+  it("supports editing a student event and preserves sorted order", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    await user.type(screen.getByLabelText("연도"), "1500");
+    await user.type(screen.getByLabelText("사건 이름"), "국방 개혁");
+    await user.type(screen.getByLabelText("설명"), "군사 기술 정비 사건입니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    const timeline = screen.getByRole("list", { name: "역사 연표" });
+    const cardButtons = () => within(timeline).getAllByRole("button");
+    const firstIndex = cardButtons().findIndex((card) => within(card).queryByText("측우기 정리"));
+    const secondIndex = cardButtons().findIndex((card) => within(card).queryByText("국방 개혁"));
+    expect(firstIndex).toBeLessThan(secondIndex);
+
+    const timelineButtons = cardButtons();
+    await user.click(timelineButtons[secondIndex]);
+    await user.click(await screen.findByRole("button", { name: "사건 수정" }));
+    await user.clear(screen.getByLabelText("연도"));
+    await user.type(screen.getByLabelText("연도"), "1350");
+    await user.click(screen.getByRole("button", { name: "사건 저장" }));
+
+    const reorderedCards = within(timeline).getAllByRole("button");
+    const reorderedFirstIndex = reorderedCards.findIndex((card) => within(card).queryByText("국방 개혁"));
+    const reorderedSecondIndex = reorderedCards.findIndex((card) => within(card).queryByText("측우기 정리"));
+    expect(reorderedFirstIndex).toBeLessThan(reorderedSecondIndex);
+    expect(await screen.findByRole("status")).toHaveTextContent("국방 개혁 사건을 수정했습니다.");
+  });
+
+  it("allows deleting a student event with confirmation and selects another event", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    await user.click(screen.getByRole("button", { name: /측우기 정리/ }));
+    await user.click(screen.getByRole("button", { name: "사건 삭제" }));
+
+    expect(screen.queryByRole("button", { name: /측우기 정리/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "임진왜란" })).toBeInTheDocument();
+  });
+
+  it("keeps default events read-only for edit/delete actions", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const detail = screen.getByRole("region", { name: "선택한 사건 상세" });
+    await user.click(screen.getByRole("button", { name: /조선 건국/ }));
+
+    expect(within(detail).queryByRole("button", { name: "사건 수정" })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole("button", { name: "사건 삭제" })).not.toBeInTheDocument();
   });
 
   it("updates the detail panel when an event is selected", async () => {
@@ -68,6 +220,23 @@ describe("App", () => {
     expect(screen.getByRole("list", { name: "역사 연표" })).toHaveAttribute("data-view-mode", "vertical");
   });
 
+  it("keeps unsaved add-form draft when switching timeline views", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "초안 사건");
+    await user.type(screen.getByLabelText("설명"), "초안 설명");
+    await user.type(screen.getByLabelText("그룹 이름"), "임시조");
+
+    await user.click(screen.getByRole("button", { name: "세로 보기" }));
+
+    expect(screen.getByLabelText("연도")).toHaveValue(1450);
+    expect(screen.getByLabelText("사건 이름")).toHaveValue("초안 사건");
+    expect(screen.getByLabelText("설명")).toHaveValue("초안 설명");
+    expect(screen.getByLabelText("그룹 이름")).toHaveValue("임시조");
+  });
+
   it("keeps user events when reset is cancelled", async () => {
     const user = userEvent.setup();
     vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -77,9 +246,47 @@ describe("App", () => {
     await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
     await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
     await user.click(screen.getByRole("button", { name: "사건 추가" }));
-    await user.click(screen.getByRole("button", { name: "초기화" }));
+    await user.click(screen.getByRole("button", { name: "오늘 수업 초기화" }));
 
     expect(screen.getByRole("button", { name: /측우기 정리/ })).toBeInTheDocument();
+  });
+
+  it("returns to defaults when today’s class is reset", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "수업 초기화 동작을 확인하기 위한 사건입니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    await user.click(screen.getByRole("button", { name: /측우기 정리/ }));
+    await user.click(screen.getByRole("button", { name: "사건 수정" }));
+    await user.click(screen.getByRole("button", { name: "세로 보기" }));
+
+    await user.click(screen.getByRole("button", { name: "오늘 수업 초기화" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("학생이 추가한 사건을 초기화했습니다.");
+    expect(screen.getByRole("list", { name: "역사 연표" })).toHaveAttribute("data-view-mode", "horizontal");
+    expect(screen.queryByRole("button", { name: /측우기 정리/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "조선 건국" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "새 사건 추가" })).toBeInTheDocument();
+  });
+
+  it("normalizes the classroom view when reset is clicked without student events", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "세로 보기" }));
+    await user.click(screen.getByRole("button", { name: /훈민정음 창제/ }));
+    await user.type(screen.getByLabelText("사건 이름"), "지워질 초안");
+    await user.click(screen.getByRole("button", { name: "오늘 수업 초기화" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("초기화할 학생 추가 사건이 없습니다.");
+    expect(screen.getByRole("list", { name: "역사 연표" })).toHaveAttribute("data-view-mode", "horizontal");
+    expect(screen.getByRole("heading", { name: "조선 건국" })).toBeInTheDocument();
+    expect(screen.getByLabelText("사건 이름")).toHaveValue("");
   });
 
   it("shows an error for invalid imports and preserves current events", async () => {
@@ -92,9 +299,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "사건 추가" }));
 
     const file = new File(["{bad json"], "bad.json", { type: "application/json" });
-    const fileInput = document.querySelector<HTMLInputElement>('input[name="timelineImport"]');
-    expect(fileInput).not.toBeNull();
-    await user.upload(fileInput!, file);
+    await user.upload(getImportFileInput(), file);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("JSON 파일을 읽을 수 없습니다");
     expect(screen.getByRole("button", { name: /측우기 정리/ })).toBeInTheDocument();
@@ -123,26 +328,93 @@ describe("App", () => {
       ]
     };
     const file = new File([JSON.stringify(importPayload)], "import.json", { type: "application/json" });
-    const fileInput = document.querySelector<HTMLInputElement>('input[name="timelineImport"]');
-    expect(fileInput).not.toBeNull();
-    await user.upload(fileInput!, file);
+    await user.upload(getImportFileInput(), file);
 
     expect(await screen.findByRole("status")).toHaveTextContent("가져오기를 취소했습니다");
     expect(screen.getByRole("button", { name: /측우기 정리/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /가져온 사건/ })).not.toBeInTheDocument();
   });
 
-  it("downloads starter JSON for teacher demonstrations", async () => {
+  it("replaces all student events when a valid import is confirmed", async () => {
     const user = userEvent.setup();
-    const createObjectUrl = vi.fn(() => "blob:starter-json");
-    Object.defineProperty(URL, "createObjectURL", { value: createObjectUrl, configurable: true });
-    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), configurable: true });
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<App />);
 
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "교체 대상 사건입니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    const importPayload = {
+      app: "interactive-history-timeline",
+      events: [
+        {
+          id: "imported-1",
+          year: 1490,
+          title: "가져온 사건 A",
+          description: "새로 가져온 사건입니다.",
+          source: "user",
+          groupName: "1조",
+          category: "군사"
+        },
+        {
+          id: "imported-2",
+          year: 1448,
+          title: "가져온 사건 B",
+          description: "새로 가져온 두번째 사건입니다.",
+          source: "user",
+          groupName: "2조",
+          category: "문화"
+        }
+      ]
+    };
+
+    const file = new File([JSON.stringify(importPayload)], "import.json", { type: "application/json" });
+    await user.upload(getImportFileInput(), file);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("2개의 사건을 가져왔습니다.");
+    expect(screen.queryByRole("button", { name: /측우기 정리/ })).not.toBeInTheDocument();
+
+    const timeline = screen.getByRole("list", { name: "역사 연표" });
+    expect(within(timeline).getByRole("button", { name: /가져온 사건 A/i })).toBeInTheDocument();
+    expect(within(timeline).getByRole("button", { name: /가져온 사건 B/i })).toBeInTheDocument();
+
+    const summary = screen.getByRole("region", { name: "교사용 수업 요약" });
+    expect(within(summary).getByText("학생 추가 2개")).toBeInTheDocument();
+  });
+
+  it("downloads starter JSON for teacher demonstrations", async () => {
+    const user = userEvent.setup();
+    let capturedBlob: Blob | null = null;
+    const createObjectUrl = vi.fn((_: Blob | string) => "blob:starter-json");
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn((blob: Blob) => {
+        capturedBlob = blob;
+        return createObjectUrl(blob);
+      })
+    });
+    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), configurable: true });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const packs = getStarterLessonPacks();
+
+    render(<App />);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "예시 JSON 주제" }),
+      packs[2].id
+    );
     await user.click(screen.getByRole("button", { name: "예시 JSON 받기" }));
 
+    expect(capturedBlob).toBeInstanceOf(Blob);
+    const parsedPayload = JSON.parse(await capturedBlob!.text()) as {
+      app: string;
+      events: { year: number }[];
+    };
+
     expect(createObjectUrl).toHaveBeenCalledTimes(1);
+    expect(parsedPayload.app).toBe("interactive-history-timeline");
+    expect(parsedPayload.events.map((event) => event.year)).toEqual([...packs[2].events].map((event) => event.year).sort((a, b) => a - b));
     expect(await screen.findByRole("status")).toHaveTextContent("예시 JSON 파일을 준비했습니다");
   });
 });
