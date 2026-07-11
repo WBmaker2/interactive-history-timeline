@@ -1,4 +1,6 @@
 import { useEffect, useId, useState } from "react";
+import { EventImage } from "./EventImage";
+import { compressImageFile } from "../lib/imageProcessing";
 import { IMPORT_LIMITS } from "../lib/timeline";
 import type { EventInput } from "../types";
 
@@ -44,10 +46,15 @@ export function EventForm({
   const yearId = useId();
   const titleId = useId();
   const descriptionId = useId();
+  const imageFileId = useId();
   const imageUrlId = useId();
+  const imageHelpId = useId();
+  const imageStatusId = useId();
   const groupNameId = useId();
   const groupColorId = useId();
   const categoryId = useId();
+  const [isImageProcessing, setIsImageProcessing] = useState(false);
+  const [imageMessage, setImageMessage] = useState("");
 
   useEffect(() => {
     const nextGroupColor = initialInput?.groupColor ?? "blue";
@@ -56,6 +63,7 @@ export function EventForm({
       ...(initialInput ? initialInput : {}),
       groupColor: nextGroupColor
     });
+    setImageMessage("");
   }, [resetKey]);
 
   function updateField(field: keyof EventInput, value: string) {
@@ -64,6 +72,7 @@ export function EventForm({
 
   function handleReset() {
     setInput(blankInput);
+    setImageMessage("");
   }
 
   function handleCancel() {
@@ -82,6 +91,32 @@ export function EventForm({
     if (added) {
       setInput(blankInput);
     }
+  }
+
+  async function handleImageFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+
+    setIsImageProcessing(true);
+    setImageMessage("");
+    const result = await compressImageFile(file);
+    setIsImageProcessing(false);
+
+    if (!result.ok) {
+      setImageMessage(result.message);
+      return;
+    }
+
+    updateField("imageUrl", result.value);
+    setImageMessage("이미지를 준비했습니다.");
+  }
+
+  function handleRemoveImage() {
+    updateField("imageUrl", "");
+    setImageMessage("이미지를 제거했습니다.");
   }
 
   const submitLabel = mode === "edit" ? "사건 저장" : "사건 추가";
@@ -139,6 +174,40 @@ export function EventForm({
       <details className="optional-event-fields" role="group" aria-label="모둠·이미지 추가 정보">
         <summary>모둠·이미지 추가 정보</summary>
         <div className="optional-event-fields-content">
+          <div className="image-upload-field" aria-labelledby={imageFileId}>
+            <span id={imageFileId}>사건 이미지</span>
+            <label className="image-upload-button" data-processing={isImageProcessing}>
+              <span>{isImageProcessing ? "이미지 처리 중…" : "이미지 파일 선택"}</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={isImageProcessing}
+                aria-describedby={`${imageHelpId} ${imageStatusId}`}
+                onChange={handleImageFile}
+              />
+            </label>
+            <p id={imageHelpId} className="image-upload-help">
+              JPEG, PNG, WebP · 원본 5MB 이하 · 자동으로 180KB 이하로 저장
+            </p>
+            {input.imageUrl ? (
+              <div className="image-upload-preview">
+                <EventImage
+                  src={input.imageUrl}
+                  alt="선택한 이미지 미리보기"
+                  width={160}
+                  height={96}
+                  fallbackClassName="image-preview-badge"
+                />
+                <button className="secondary-button image-remove-button" type="button" onClick={handleRemoveImage}>
+                  이미지 제거
+                </button>
+              </div>
+            ) : null}
+            <p id={imageStatusId} className="image-upload-status" aria-live="polite">
+              {imageMessage}
+            </p>
+          </div>
+
           <label className="field" htmlFor={imageUrlId}>
             <span>이미지 URL 선택</span>
             <input
@@ -150,7 +219,10 @@ export function EventForm({
               maxLength={IMPORT_LIMITS.imageSource}
               placeholder="https://example.com/image.jpg…"
               value={input.imageUrl}
-              onChange={(event) => updateField("imageUrl", event.target.value)}
+              onChange={(event) => {
+                updateField("imageUrl", event.target.value);
+                setImageMessage("");
+              }}
             />
           </label>
 

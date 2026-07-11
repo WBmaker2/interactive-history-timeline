@@ -1,4 +1,5 @@
 import type { TimelineEvent } from "../types";
+import { EventImage } from "./EventImage";
 
 type EventDetailPanelProps = {
   event?: TimelineEvent;
@@ -19,13 +20,13 @@ export function EventDetailPanel({ event, onEdit, onDelete }: EventDetailPanelPr
       {event ? (
         <article className="detail-card">
           <div className="detail-media">
-            {event.imageUrl ? (
-              <img src={event.imageUrl} alt={`${event.title} 관련 이미지`} width="280" height="180" />
-            ) : (
-              <div className="detail-badge" aria-hidden="true">
-                史
-              </div>
-            )}
+            <EventImage
+              src={event.imageUrl}
+              alt={`${event.title} 관련 이미지`}
+              width={280}
+              height={180}
+              fallbackClassName="detail-badge"
+            />
           </div>
           <p className="detail-year">{event.year}년</p>
           <h3>{event.title}</h3>

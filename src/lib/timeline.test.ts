@@ -70,6 +70,39 @@ describe("validateEventInput", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("accepts portable raster image data URLs", () => {
+    const result = validateEventInput({
+      year: "1450",
+      title: "측우기 정리",
+      description: "과학 문화의 발전을 살펴봅니다.",
+      imageUrl: "data:image/webp;base64,UklGRg=="
+    });
+
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects non-raster image data URLs", () => {
+    const result = validateEventInput({
+      year: "1450",
+      title: "측우기 정리",
+      description: "과학 문화의 발전을 살펴봅니다.",
+      imageUrl: "data:image/svg+xml;base64,PHN2Zy8+"
+    });
+
+    expect(result).toEqual({ ok: false, message: "이미지 URL은 http 또는 https 주소로 입력해 주세요." });
+  });
+
+  it("rejects raster data URLs whose encoded image exceeds 180KB", () => {
+    const result = validateEventInput({
+      year: "1450",
+      title: "측우기 정리",
+      description: "과학 문화의 발전을 살펴봅니다.",
+      imageUrl: `data:image/webp;base64,${"A".repeat(245_764)}`
+    });
+
+    expect(result).toEqual({ ok: false, message: "이미지 URL은 http 또는 https 주소로 입력해 주세요." });
+  });
+
   it("defaults missing or blank group color to blue", () => {
     const result = validateEventInput({
       year: "1450",

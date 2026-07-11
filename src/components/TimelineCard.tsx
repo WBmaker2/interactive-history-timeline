@@ -1,4 +1,5 @@
 import type { TimelineEvent } from "../types";
+import { EventImage } from "./EventImage";
 
 type TimelineCardProps = {
   event: TimelineEvent;
@@ -17,14 +18,15 @@ export function TimelineCard({ event, isSelected, previousGapSummaryId, onSelect
       aria-describedby={previousGapSummaryId}
       onClick={() => onSelect(event.id)}
     >
-      <span className="timeline-card-media" aria-hidden={!event.imageUrl}>
-        {event.imageUrl ? (
-          <img src={event.imageUrl} alt={`${event.title} 관련 이미지`} width="96" height="72" loading="lazy" />
-        ) : (
-          <span className="timeline-badge" aria-hidden="true">
-            史
-          </span>
-        )}
+      <span className="timeline-card-media">
+        <EventImage
+          src={event.imageUrl}
+          alt=""
+          width={96}
+          height={72}
+          loading="lazy"
+          fallbackClassName="timeline-badge"
+        />
       </span>
       <span className="timeline-card-content">
         <span className="timeline-year">{event.year}</span>

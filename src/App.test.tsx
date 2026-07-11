@@ -1,12 +1,18 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { EventImage } from "./components/EventImage";
 import { defaultEvents } from "./data/defaultEvents";
+import { compressImageFile } from "./lib/imageProcessing";
 import { getStarterLessonPacks } from "./lib/lessonPack";
 import { USER_EVENTS_STORAGE_KEY } from "./lib/storage";
 import { IMPORT_LIMITS } from "./lib/timeline";
+
+vi.mock("./lib/imageProcessing", () => ({
+  compressImageFile: vi.fn()
+}));
 
 const TEACHER_GUIDE_URL =
   "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
@@ -119,6 +125,29 @@ describe("App", () => {
     expect(optionalDetails).not.toHaveAttribute("open");
     expect(screen.getByRole("radio", { name: "파랑" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "핑크" })).not.toBeChecked();
+  });
+
+  it("shows a compressed upload preview and lets the student remove it", async () => {
+    const user = userEvent.setup();
+    vi.mocked(compressImageFile).mockResolvedValue({ ok: true, value: "data:image/webp;base64,UklGRg==" });
+    render(<App />);
+
+    await user.click(screen.getByText("모둠·이미지 추가 정보"));
+    await user.upload(
+      screen.getByLabelText("이미지 파일 선택"),
+      new File(["image"], "event.png", { type: "image/png" })
+    );
+
+    expect(await screen.findByAltText("선택한 이미지 미리보기")).toHaveAttribute(
+      "src",
+      "data:image/webp;base64,UklGRg=="
+    );
+    expect(screen.getByText("이미지를 준비했습니다.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "이미지 제거" }));
+
+    expect(screen.queryByAltText("선택한 이미지 미리보기")).not.toBeInTheDocument();
+    expect(screen.getByText("이미지를 제거했습니다.")).toBeInTheDocument();
   });
 
   it("moves the mobile workspace to the new timeline card after adding an event", async () => {
@@ -776,5 +805,17 @@ describe("App", () => {
     expect(parsedPayload.app).toBe("interactive-history-timeline");
     expect(parsedPayload.events.map((event) => event.year)).toEqual([...packs[2].events].map((event) => event.year).sort((a, b) => a - b));
     expect(await screen.findByRole("status")).toHaveTextContent("예시 JSON 파일을 준비했습니다");
+  });
+});
+
+describe("EventImage", () => {
+  it("shows the history badge after an image error", () => {
+    render(<EventImage src="https://example.com/missing.jpg" alt="" loading="lazy" />);
+
+    const image = screen.getByAltText("");
+    fireEvent.error(image);
+
+    expect(screen.queryByAltText("")).not.toBeInTheDocument();
+    expect(screen.getByText("史")).toBeInTheDocument();
   });
 });
