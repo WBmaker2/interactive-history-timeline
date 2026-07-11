@@ -1,5 +1,6 @@
 import type { ExportPayload, UserTimelineEvent, ViewMode } from "../types";
 import { defaultEvents } from "../data/defaultEvents";
+import { isValidImageSource } from "./imageProcessing";
 import { isGroupColor } from "./timeline";
 import { EXPORT_SCHEMA_VERSION, normalizeTimelineEventIds, sortEvents } from "./timeline";
 
@@ -105,7 +106,8 @@ function isUserTimelineEvent(value: unknown): value is UserTimelineEvent {
     (event.groupName === undefined || typeof event.groupName === "string") &&
     (event.groupColor === undefined ||
       (typeof event.groupColor === "string" && isGroupColor(event.groupColor))) &&
-    (event.imageUrl === undefined || typeof event.imageUrl === "string") &&
+    (event.imageUrl === undefined ||
+      (typeof event.imageUrl === "string" && isValidImageSource(event.imageUrl))) &&
     (event.category === undefined || typeof event.category === "string")
   );
 }

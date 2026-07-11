@@ -5,6 +5,7 @@ export const MAX_ENCODED_IMAGE_BYTES = 180 * 1024;
 
 const ACCEPTED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const COMPRESSION_ERROR_MESSAGE = "이미지를 180KB 이하로 줄이지 못했습니다. 다른 이미지를 선택해 주세요.";
+const RASTER_DATA_URL_PATTERN = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 type LoadedImage = {
   source: CanvasImageSource;
@@ -35,6 +36,28 @@ export function validateImageFile(file: File): Result<File> {
   }
 
   return { ok: true, value: file };
+}
+
+export function isValidImageSource(value: string): boolean {
+  const imageSource = value.trim();
+  if (!imageSource) {
+    return true;
+  }
+
+  try {
+    const url = new URL(imageSource);
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return true;
+    }
+  } catch {
+    // Data URLs are validated below.
+  }
+
+  if (!RASTER_DATA_URL_PATTERN.test(imageSource)) {
+    return false;
+  }
+
+  return encodedDataUrlBytes(imageSource) <= MAX_ENCODED_IMAGE_BYTES;
 }
 
 export async function compressImageFile(file: File, options: CompressionOptions = {}): Promise<Result<string>> {

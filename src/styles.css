@@ -516,7 +516,7 @@ h3 {
 .image-upload-field {
   display: grid;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 0;
   color: #223632;
   font-weight: 800;
 }
@@ -544,8 +544,8 @@ h3 {
 }
 
 .image-upload-button[data-processing="true"] {
-  cursor: progress;
-  opacity: 0.7;
+  border-color: #0f766e;
+  background: #dff2ed;
 }
 
 .image-upload-button:has(input:focus-visible) {
@@ -569,6 +569,7 @@ h3 {
 }
 
 .image-upload-status {
+  margin-bottom: 14px;
   min-height: 1.25rem;
   color: #0f5f57;
 }
@@ -755,6 +756,14 @@ h3 {
   box-shadow: 0 16px 28px rgba(109, 69, 0, 0.26);
 }
 
+.primary-button:disabled,
+.primary-button:disabled:hover {
+  background: #52615d;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
 .timeline-list {
   position: relative;
   display: grid;
@@ -909,8 +918,7 @@ h3 {
 }
 
 .timeline-card-media img,
-.detail-media img,
-.image-upload-preview img {
+.detail-media img {
   width: 100%;
   height: 100%;
   object-fit: cover;

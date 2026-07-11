@@ -1,5 +1,5 @@
 import type { EventInput, GroupColor, Result, TimelineEvent, UserTimelineEvent } from "../types";
-import { MAX_ENCODED_IMAGE_BYTES } from "./imageProcessing";
+import { isValidImageSource } from "./imageProcessing";
 
 const ALLOWED_GROUP_COLORS: GroupColor[] = ["blue", "green", "amber", "rose", "violet", "slate"];
 
@@ -82,7 +82,7 @@ export function validateEventInput(input: EventInput): Result<ValidatedEventInpu
     return limitResult;
   }
 
-  if (imageUrl && !isHttpUrl(imageUrl) && !isRasterImageDataUrl(imageUrl)) {
+  if (!isValidImageSource(imageUrl)) {
     return { ok: false, message: "이미지 URL은 http 또는 https 주소로 입력해 주세요." };
   }
 
@@ -250,26 +250,6 @@ function normalizeEventId(value: unknown, usedIds: Set<string>): string {
 
   usedIds.add(id);
   return id;
-}
-
-function isHttpUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-function isRasterImageDataUrl(value: string): boolean {
-  if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
-    return false;
-  }
-
-  const base64 = value.split(",", 2)[1] ?? "";
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-  const encodedBytes = Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
-  return encodedBytes <= MAX_ENCODED_IMAGE_BYTES;
 }
 
 export function isGroupColor(value: string): value is GroupColor {

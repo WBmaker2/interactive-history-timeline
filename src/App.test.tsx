@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -10,12 +10,22 @@ import { getStarterLessonPacks } from "./lib/lessonPack";
 import { USER_EVENTS_STORAGE_KEY } from "./lib/storage";
 import { IMPORT_LIMITS } from "./lib/timeline";
 
-vi.mock("./lib/imageProcessing", () => ({
-  compressImageFile: vi.fn()
-}));
+vi.mock("./lib/imageProcessing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/imageProcessing")>();
+  return { ...actual, compressImageFile: vi.fn() };
+});
 
 const TEACHER_GUIDE_URL =
   "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((nextResolve) => {
+    resolve = nextResolve;
+  });
+
+  return { promise, resolve };
+}
 
 function ensureLocalStorage(): Storage {
   if (typeof window !== "undefined") {
@@ -72,6 +82,7 @@ describe("App", () => {
   beforeEach(() => {
     ensureLocalStorage().clear();
     vi.restoreAllMocks();
+    vi.mocked(compressImageFile).mockReset();
   });
 
   it("renders default Joseon history events", () => {
@@ -148,6 +159,159 @@ describe("App", () => {
 
     expect(screen.queryByAltText("선택한 이미지 미리보기")).not.toBeInTheDocument();
     expect(screen.getByText("이미지를 제거했습니다.")).toBeInTheDocument();
+  });
+
+  it("announces image processing, marks the media busy, and blocks form submission until completion", async () => {
+    const user = userEvent.setup();
+    const compression = createDeferred<Awaited<ReturnType<typeof compressImageFile>>>();
+    vi.mocked(compressImageFile).mockReturnValue(compression.promise);
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "처리 중 사건");
+    await user.type(screen.getByLabelText("설명"), "압축 중에는 제출되면 안 됩니다.");
+    await user.click(screen.getByText("모둠·이미지 추가 정보"));
+    await user.upload(
+      screen.getByLabelText("이미지 파일 선택"),
+      new File(["image"], "pending.png", { type: "image/png" })
+    );
+
+    const form = screen.getByRole("form", { name: "역사 사건 추가" });
+    const mediaRegion = screen.getByRole("group", { name: "사건 이미지" });
+    const submitButton = screen.getByRole("button", { name: "사건 추가" });
+    expect(mediaRegion).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status", { name: "이미지 처리 상태" })).toHaveTextContent("이미지 처리 중…");
+    expect(submitButton).toBeDisabled();
+    expect(submitButton).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.submit(form);
+    expect(screen.queryByRole("button", { name: /처리 중 사건/ })).not.toBeInTheDocument();
+
+    await act(async () => {
+      compression.resolve({ ok: true, value: "data:image/webp;base64,UklGRg==" });
+      await compression.promise;
+    });
+
+    expect(mediaRegion).toHaveAttribute("aria-busy", "false");
+    expect(submitButton).toBeEnabled();
+    expect(submitButton).toHaveAttribute("aria-disabled", "false");
+    expect(screen.getByRole("status", { name: "이미지 처리 상태" })).toHaveTextContent(
+      "이미지를 준비했습니다."
+    );
+  });
+
+  it("restores submission and busy state after image processing fails", async () => {
+    const user = userEvent.setup();
+    const compression = createDeferred<Awaited<ReturnType<typeof compressImageFile>>>();
+    vi.mocked(compressImageFile).mockReturnValue(compression.promise);
+    render(<App />);
+
+    await user.click(screen.getByText("모둠·이미지 추가 정보"));
+    await user.upload(
+      screen.getByLabelText("이미지 파일 선택"),
+      new File(["image"], "broken.png", { type: "image/png" })
+    );
+
+    await act(async () => {
+      compression.resolve({ ok: false, message: "이미지를 처리하지 못했습니다. 다른 파일을 선택해 주세요." });
+      await compression.promise;
+    });
+
+    expect(screen.getByRole("group", { name: "사건 이미지" })).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("button", { name: "사건 추가" })).toBeEnabled();
+    expect(screen.getByRole("status", { name: "이미지 처리 상태" })).toHaveTextContent(
+      "이미지를 처리하지 못했습니다. 다른 파일을 선택해 주세요."
+    );
+  });
+
+  it("ignores a delayed upload after cancelling an edit and resetting the form", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "편집 전 사건");
+    await user.type(screen.getByLabelText("설명"), "편집 취소 경합을 확인합니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+    await user.click(screen.getByRole("button", { name: /편집 전 사건/ }));
+    await user.click(screen.getByRole("button", { name: "사건 수정" }));
+
+    const compression = createDeferred<Awaited<ReturnType<typeof compressImageFile>>>();
+    vi.mocked(compressImageFile).mockReturnValue(compression.promise);
+    await user.click(screen.getByText("모둠·이미지 추가 정보"));
+    await user.upload(
+      screen.getByLabelText("이미지 파일 선택"),
+      new File(["image"], "late.png", { type: "image/png" })
+    );
+    await user.click(screen.getByRole("button", { name: "입력 취소" }));
+
+    await act(async () => {
+      compression.resolve({ ok: true, value: "data:image/webp;base64,TEFURQ==" });
+      await compression.promise;
+    });
+
+    expect(screen.getByRole("heading", { name: "새 사건 추가" })).toBeInTheDocument();
+    expect(screen.getByLabelText("이미지 URL 선택")).toHaveValue("");
+    expect(screen.queryByAltText("선택한 이미지 미리보기")).not.toBeInTheDocument();
+    expect(screen.queryByText("이미지를 준비했습니다.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the newest upload when an older compression finishes last", async () => {
+    const user = userEvent.setup();
+    const firstCompression = createDeferred<Awaited<ReturnType<typeof compressImageFile>>>();
+    const secondCompression = createDeferred<Awaited<ReturnType<typeof compressImageFile>>>();
+    vi.mocked(compressImageFile)
+      .mockReturnValueOnce(firstCompression.promise)
+      .mockReturnValueOnce(secondCompression.promise);
+    render(<App />);
+
+    await user.click(screen.getByText("모둠·이미지 추가 정보"));
+    const fileInput = screen.getByLabelText("이미지 파일 선택");
+    await user.upload(fileInput, new File(["first"], "first.png", { type: "image/png" }));
+    await user.upload(fileInput, new File(["second"], "second.png", { type: "image/png" }));
+
+    await act(async () => {
+      secondCompression.resolve({ ok: true, value: "data:image/webp;base64,U0VDT05E" });
+      await secondCompression.promise;
+    });
+    expect(screen.getByAltText("선택한 이미지 미리보기")).toHaveAttribute(
+      "src",
+      "data:image/webp;base64,U0VDT05E"
+    );
+
+    await act(async () => {
+      firstCompression.resolve({ ok: true, value: "data:image/webp;base64,RklSU1Q=" });
+      await firstCompression.promise;
+    });
+    expect(screen.getByAltText("선택한 이미지 미리보기")).toHaveAttribute(
+      "src",
+      "data:image/webp;base64,U0VDT05E"
+    );
+  });
+
+  it("does not restore a pending upload after the current image is removed", async () => {
+    const user = userEvent.setup();
+    const compression = createDeferred<Awaited<ReturnType<typeof compressImageFile>>>();
+    vi.mocked(compressImageFile).mockReturnValue(compression.promise);
+    render(<App />);
+
+    await user.click(screen.getByText("모둠·이미지 추가 정보"));
+    await user.type(screen.getByLabelText("이미지 URL 선택"), "https://example.com/current.jpg");
+    await user.upload(
+      screen.getByLabelText("이미지 파일 선택"),
+      new File(["replacement"], "replacement.png", { type: "image/png" })
+    );
+    await user.click(screen.getByRole("button", { name: "이미지 제거" }));
+
+    await act(async () => {
+      compression.resolve({ ok: true, value: "data:image/webp;base64,TEFURQ==" });
+      await compression.promise;
+    });
+
+    expect(screen.getByLabelText("이미지 URL 선택")).toHaveValue("");
+    expect(screen.queryByAltText("선택한 이미지 미리보기")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "이미지 처리 상태" })).toHaveTextContent(
+      "이미지를 제거했습니다."
+    );
   });
 
   it("moves the mobile workspace to the new timeline card after adding an event", async () => {
@@ -388,6 +552,29 @@ describe("App", () => {
         events: [{ title: "복구 후 사건" }]
       });
     });
+  });
+
+  it("preserves an invalid stored raster envelope on initial render without restoring its events", () => {
+    const raw = JSON.stringify({
+      version: 2,
+      events: [
+        {
+          id: "unsafe-image-event",
+          year: 1450,
+          title: "복원되면 안 되는 사건",
+          description: "GIF 데이터 URL은 손상 저장으로 처리합니다.",
+          imageUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBA==",
+          source: "user"
+        }
+      ]
+    });
+    localStorage.setItem(USER_EVENTS_STORAGE_KEY, raw);
+
+    render(<App />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("저장된 학생 추가 사건을 읽지 못했습니다");
+    expect(screen.queryByRole("button", { name: /복원되면 안 되는 사건/ })).not.toBeInTheDocument();
+    expect(localStorage.getItem(USER_EVENTS_STORAGE_KEY)).toBe(raw);
   });
 
   it("keeps the save warning visible after a normal add success message", async () => {
@@ -817,5 +1004,17 @@ describe("EventImage", () => {
 
     expect(screen.queryByAltText("")).not.toBeInTheDocument();
     expect(screen.getByText("史")).toBeInTheDocument();
+  });
+
+  it("renders a new image after a failed source is replaced", () => {
+    const { rerender } = render(
+      <EventImage src="https://example.com/missing.jpg" alt="첫 이미지" loading="lazy" />
+    );
+    fireEvent.error(screen.getByAltText("첫 이미지"));
+    expect(screen.getByText("史")).toBeInTheDocument();
+
+    rerender(<EventImage src="https://example.com/valid.jpg" alt="새 이미지" loading="lazy" />);
+
+    expect(screen.getByAltText("새 이미지")).toHaveAttribute("src", "https://example.com/valid.jpg");
   });
 });

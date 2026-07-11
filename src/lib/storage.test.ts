@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultEvents } from "../data/defaultEvents";
-import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./storage";
+import {
+  buildExportPayload,
+  loadSavedState,
+  saveEvents,
+  saveViewMode,
+  USER_EVENTS_STORAGE_KEY
+} from "./storage";
 import type { UserTimelineEvent } from "../types";
 
 function ensureLocalStorage(): Storage {
@@ -81,6 +87,12 @@ function expectSafeLoadedIds(events: UserTimelineEvent[]) {
   expect(ids.every((id) => !defaultIds.has(id))).toBe(true);
 }
 
+const invalidStoredImageSources = [
+  ["SVG", "data:image/svg+xml;base64,PHN2Zy8+"],
+  ["GIF", "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBA=="],
+  ["180KB 초과 PNG", `data:image/png;base64,${"A".repeat(245_764)}`]
+] as const;
+
 describe("storage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -126,6 +138,23 @@ describe("storage", () => {
     );
 
     expectSafeLoadedIds(loadSavedState().events);
+  });
+
+  describe.each([
+    ["legacy 배열", (events: UserTimelineEvent[]) => events],
+    ["version 2 envelope", (events: UserTimelineEvent[]) => ({ version: 2, events })]
+  ] as const)("%s 이미지 복원", (_label, wrapEvents) => {
+    it.each(invalidStoredImageSources)("%s 데이터 URL을 손상 상태로 처리하고 원문을 보존한다", (_source, imageUrl) => {
+      const raw = JSON.stringify(wrapEvents([{ ...sampleEvents[0], imageUrl }]));
+      localStorage.setItem(USER_EVENTS_STORAGE_KEY, raw);
+
+      expect(loadSavedState()).toEqual({
+        events: [],
+        viewMode: "horizontal",
+        loadWarning: "corrupt-events"
+      });
+      expect(localStorage.getItem(USER_EVENTS_STORAGE_KEY)).toBe(raw);
+    });
   });
 
   it("saves and loads view mode", () => {

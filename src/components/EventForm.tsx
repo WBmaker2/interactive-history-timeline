@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { EventImage } from "./EventImage";
 import { compressImageFile } from "../lib/imageProcessing";
 import { IMPORT_LIMITS } from "../lib/timeline";
@@ -55,22 +55,35 @@ export function EventForm({
   const categoryId = useId();
   const [isImageProcessing, setIsImageProcessing] = useState(false);
   const [imageMessage, setImageMessage] = useState("");
+  const imageOperationGenerationRef = useRef(0);
 
   useEffect(() => {
+    imageOperationGenerationRef.current += 1;
     const nextGroupColor = initialInput?.groupColor ?? "blue";
     setInput({
       ...blankInput,
       ...(initialInput ? initialInput : {}),
       groupColor: nextGroupColor
     });
+    setIsImageProcessing(false);
     setImageMessage("");
+
+    return () => {
+      imageOperationGenerationRef.current += 1;
+    };
   }, [resetKey]);
 
   function updateField(field: keyof EventInput, value: string) {
     setInput((current) => ({ ...current, [field]: value }));
   }
 
+  function cancelImageProcessing() {
+    imageOperationGenerationRef.current += 1;
+    setIsImageProcessing(false);
+  }
+
   function handleReset() {
+    cancelImageProcessing();
     setInput(blankInput);
     setImageMessage("");
   }
@@ -86,10 +99,16 @@ export function EventForm({
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isImageProcessing) {
+      return;
+    }
+
     const added = onSubmit(input);
 
     if (added) {
+      cancelImageProcessing();
       setInput(blankInput);
+      setImageMessage("");
     }
   }
 
@@ -100,9 +119,16 @@ export function EventForm({
       return;
     }
 
+    const operationGeneration = imageOperationGenerationRef.current + 1;
+    imageOperationGenerationRef.current = operationGeneration;
     setIsImageProcessing(true);
     setImageMessage("");
     const result = await compressImageFile(file);
+
+    if (operationGeneration !== imageOperationGenerationRef.current) {
+      return;
+    }
+
     setIsImageProcessing(false);
 
     if (!result.ok) {
@@ -115,12 +141,14 @@ export function EventForm({
   }
 
   function handleRemoveImage() {
+    cancelImageProcessing();
     updateField("imageUrl", "");
     setImageMessage("이미지를 제거했습니다.");
   }
 
   const submitLabel = mode === "edit" ? "사건 저장" : "사건 추가";
   const heading = mode === "edit" ? "사건 수정" : "새 사건 추가";
+  const imageStatusMessage = isImageProcessing ? "이미지 처리 중…" : imageMessage;
 
   return (
     <form className="event-form" aria-label="역사 사건 추가" onSubmit={handleSubmit}>
@@ -174,14 +202,18 @@ export function EventForm({
       <details className="optional-event-fields" role="group" aria-label="모둠·이미지 추가 정보">
         <summary>모둠·이미지 추가 정보</summary>
         <div className="optional-event-fields-content">
-          <div className="image-upload-field" aria-labelledby={imageFileId}>
+          <div
+            className="image-upload-field"
+            role="group"
+            aria-labelledby={imageFileId}
+            aria-busy={isImageProcessing}
+          >
             <span id={imageFileId}>사건 이미지</span>
             <label className="image-upload-button" data-processing={isImageProcessing}>
-              <span>{isImageProcessing ? "이미지 처리 중…" : "이미지 파일 선택"}</span>
+              <span>이미지 파일 선택</span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
-                disabled={isImageProcessing}
                 aria-describedby={`${imageHelpId} ${imageStatusId}`}
                 onChange={handleImageFile}
               />
@@ -203,10 +235,17 @@ export function EventForm({
                 </button>
               </div>
             ) : null}
-            <p id={imageStatusId} className="image-upload-status" aria-live="polite">
-              {imageMessage}
-            </p>
           </div>
+          <p
+            id={imageStatusId}
+            className="image-upload-status"
+            role={imageStatusMessage ? "status" : undefined}
+            aria-label="이미지 처리 상태"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {imageStatusMessage}
+          </p>
 
           <label className="field" htmlFor={imageUrlId}>
             <span>이미지 URL 선택</span>
@@ -220,6 +259,7 @@ export function EventForm({
               placeholder="https://example.com/image.jpg…"
               value={input.imageUrl}
               onChange={(event) => {
+                cancelImageProcessing();
                 updateField("imageUrl", event.target.value);
                 setImageMessage("");
               }}
@@ -282,7 +322,12 @@ export function EventForm({
       ) : null}
 
       <div className="form-actions">
-        <button className="primary-button" type="submit">
+        <button
+          className="primary-button"
+          type="submit"
+          disabled={isImageProcessing}
+          aria-disabled={isImageProcessing}
+        >
           {submitLabel}
         </button>
 
