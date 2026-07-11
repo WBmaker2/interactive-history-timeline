@@ -6,7 +6,8 @@ import { createElement, useState } from "react";
 import { createBroadcastTransport } from "./broadcastTransport";
 import { createWebSocketTransport } from "./webSocketTransport";
 import { useCollaboration } from "./useCollaboration";
-import type { EventOperation, RoomSession, ServerMessage } from "./protocol";
+import { CollaborationPanel } from "../components/CollaborationPanel";
+import { isRoomCode, validateRoomEvents, type EventOperation, type RoomSession, type ServerMessage } from "./protocol";
 import type { CollaborationTransport } from "./transport";
 import type { UserTimelineEvent } from "../types";
 
@@ -67,6 +68,47 @@ function nextMicrotask() {
   return new Promise<void>((resolve) => queueMicrotask(() => resolve()));
 }
 
+async function flushBroadcast() {
+  for (let index = 0; index < 6; index += 1) {
+    await nextMicrotask();
+  }
+}
+
+function createLimitEvents(count: number): UserTimelineEvent[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...firstEvent,
+    id: `limit-${index}`,
+    title: `사건 ${index}`
+  }));
+}
+
+describe("collaboration policy", () => {
+  it.each(["jpeg", "png", "webp"] as const)("accepts a valid %s raster data URL", (imageType) => {
+    expect(
+      validateRoomEvents([
+        { ...firstEvent, id: `image-${imageType}`, imageUrl: `data:image/${imageType};base64,UklGRg==` }
+      ])
+    ).toBeNull();
+  });
+
+  it("accepts an exact 180KB raster payload and HTTP/HTTPS images", () => {
+    expect(
+      validateRoomEvents([
+        { ...firstEvent, id: "exact-image", imageUrl: `data:image/png;base64,${"A".repeat(245_760)}` },
+        { ...firstEvent, id: "http-image", imageUrl: "http://example.com/history.jpg" },
+        { ...firstEvent, id: "https-image", imageUrl: "https://example.com/history.webp" }
+      ])
+    ).toBeNull();
+  });
+
+  it("accepts only six characters from the unambiguous room-code alphabet", () => {
+    expect(isRoomCode("AB23CD")).toBe(true);
+    expect(isRoomCode("AB10IO")).toBe(false);
+    expect(isRoomCode("AB23C")).toBe(false);
+    expect(isRoomCode("AB23C-")).toBe(false);
+  });
+});
+
 describe("Broadcast collaboration transport", () => {
   afterEach(() => TestBroadcastChannel.reset());
 
@@ -74,7 +116,7 @@ describe("Broadcast collaboration transport", () => {
     const teacher = createBroadcastTransport({
       BroadcastChannel: TestBroadcastChannel,
       clientId: "teacher-client",
-      codeGenerator: () => "AB12CD"
+      codeGenerator: () => "AB23CD"
     });
     const teacherMessages: ServerMessage[] = [];
     teacher.subscribe((message) => teacherMessages.push(message));
@@ -89,9 +131,9 @@ describe("Broadcast collaboration transport", () => {
     student.subscribe((message) => studentMessages.push(message));
     const studentSession = await student.joinRoom(teacherSession.code);
 
-    expect(teacherSession.code).toMatch(/^[A-Z0-9]{6}$/);
+    expect(isRoomCode(teacherSession.code)).toBe(true);
     expect(studentSession).toMatchObject({
-      code: "AB12CD",
+      code: "AB23CD",
       role: "student",
       presence: 2,
       events: [firstEvent]
@@ -120,6 +162,214 @@ describe("Broadcast collaboration transport", () => {
     expect(teacherMessages).toContainEqual({ type: "presence", presence: 1 });
     teacher.leave();
     expect(TestBroadcastChannel.channels.size).toBe(0);
+  });
+
+  it("strips unknown identity fields from created and joined snapshots", async () => {
+    const unsafeEvent = { ...firstEvent, studentName: "저장하면 안 되는 이름" } as UserTimelineEvent;
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DE"
+    });
+    const teacherSession = await teacher.createRoom([unsafeEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    const studentSession = await student.joinRoom(teacherSession.code);
+
+    expect(teacherSession.events[0]).not.toHaveProperty("studentName");
+    expect(studentSession.events[0]).not.toHaveProperty("studentName");
+    student.leave();
+    teacher.leave();
+  });
+
+  it("rejects an invalid incoming snapshot and restores the teacher snapshot", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DF"
+    });
+    const teacherSession = await teacher.createRoom([firstEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    const studentMessages: ServerMessage[] = [];
+    student.subscribe((message) => studentMessages.push(message));
+    await student.joinRoom(teacherSession.code);
+    studentMessages.length = 0;
+
+    const rogue = new TestBroadcastChannel(`history-timeline-room:${teacherSession.code}`);
+    rogue.postMessage({
+      type: "snapshot",
+      presence: 99,
+      events: [{ ...firstEvent, title: "가".repeat(81) }]
+    });
+    await flushBroadcast();
+
+    expect(studentMessages).toContainEqual(
+      expect.objectContaining({ type: "error", message: expect.stringMatching(/스냅샷|최신 연표/) })
+    );
+    expect(studentMessages).toContainEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
+    rogue.close();
+    student.leave();
+    teacher.leave();
+  });
+
+  it("rejects an invalid local operation with an authoritative snapshot and Korean error", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DG"
+    });
+    const teacherSession = await teacher.createRoom([firstEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    const studentMessages: ServerMessage[] = [];
+    student.subscribe((message) => studentMessages.push(message));
+    await student.joinRoom(teacherSession.code);
+    studentMessages.length = 0;
+
+    student.publish({
+      type: "event-upsert",
+      opId: "invalid-local",
+      clientId: "student-client",
+      updatedAt: 100,
+      event: { ...firstEvent, id: "invalid", title: "가".repeat(81) }
+    });
+
+    expect(studentMessages[0]).toEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
+    expect(studentMessages[1]).toEqual(
+      expect.objectContaining({ type: "error", message: expect.stringMatching(/최신 연표/) })
+    );
+    student.leave();
+    teacher.leave();
+  });
+
+  it("rejects an invalid incoming operation and returns the teacher snapshot to its origin", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DK"
+    });
+    const teacherSession = await teacher.createRoom([firstEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    const studentMessages: ServerMessage[] = [];
+    student.subscribe((message) => studentMessages.push(message));
+    await student.joinRoom(teacherSession.code);
+    studentMessages.length = 0;
+
+    const rogue = new TestBroadcastChannel(`history-timeline-room:${teacherSession.code}`);
+    rogue.postMessage({
+      type: "event-operation",
+      senderId: "student-client",
+      operation: {
+        type: "event-upsert",
+        opId: "invalid-incoming",
+        clientId: "student-client",
+        updatedAt: 100,
+        event: { ...firstEvent, id: "invalid", title: "가".repeat(81) }
+      }
+    });
+    await flushBroadcast();
+
+    expect(studentMessages[0]).toEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
+    expect(studentMessages[1]).toEqual(
+      expect.objectContaining({ type: "error", message: expect.stringMatching(/최신 연표/) })
+    );
+    rogue.close();
+    student.leave();
+    teacher.leave();
+  });
+
+  it("rejects the 201st active event and restores the origin to 200 events", async () => {
+    const initialEvents = createLimitEvents(200);
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DH"
+    });
+    const teacherSession = await teacher.createRoom(initialEvents);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    const studentMessages: ServerMessage[] = [];
+    student.subscribe((message) => studentMessages.push(message));
+    await student.joinRoom(teacherSession.code);
+    studentMessages.length = 0;
+
+    const rogue = new TestBroadcastChannel(`history-timeline-room:${teacherSession.code}`);
+    rogue.postMessage({
+      type: "event-operation",
+      senderId: "student-client",
+      operation: {
+        type: "event-upsert",
+        opId: "event-201",
+        clientId: "student-client",
+        updatedAt: 100,
+        event: { ...firstEvent, id: "limit-200", title: "201번째 사건" }
+      }
+    });
+    await flushBroadcast();
+
+    expect(studentMessages).toContainEqual(
+      expect.objectContaining({ type: "snapshot", events: expect.arrayContaining(initialEvents) })
+    );
+    const authoritative = studentMessages.find((message) => message.type === "snapshot");
+    expect(authoritative?.type === "snapshot" ? authoritative.events : []).toHaveLength(200);
+    expect(studentMessages).toContainEqual(
+      expect.objectContaining({ type: "error", message: expect.stringMatching(/200개|최신 연표/) })
+    );
+    rogue.close();
+    student.leave();
+    teacher.leave();
+  });
+
+  it("strips unknown fields from accepted Broadcast upserts", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DJ"
+    });
+    const teacherMessages: ServerMessage[] = [];
+    teacher.subscribe((message) => teacherMessages.push(message));
+    const teacherSession = await teacher.createRoom([firstEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    await student.joinRoom(teacherSession.code);
+
+    student.publish({
+      type: "event-upsert",
+      opId: "safe-upsert",
+      clientId: "student-client",
+      updatedAt: 100,
+      event: { ...firstEvent, id: "upserted", studentName: "방송 금지" } as UserTimelineEvent
+    });
+    await flushBroadcast();
+
+    const snapshot = [...teacherMessages]
+      .reverse()
+      .find((message): message is Extract<ServerMessage, { type: "snapshot" }> => message.type === "snapshot");
+    const upserted = snapshot?.type === "snapshot" ? snapshot.events.find((event) => event.id === "upserted") : undefined;
+    expect(upserted).toBeDefined();
+    expect(upserted).not.toHaveProperty("studentName");
+    student.leave();
+    teacher.leave();
   });
 });
 
@@ -179,9 +429,9 @@ describe("WebSocket collaboration transport", () => {
     expect(JSON.parse(socket.sent[0])).toEqual({ type: "create-room", initialEvents: [firstEvent] });
     socket.receive({
       type: "room-session",
-      session: { code: "WS12AB", role: "teacher", presence: 1, events: [firstEvent], teacherToken: "private" }
+      session: { code: "WS23AB", role: "teacher", presence: 1, events: [firstEvent], teacherToken: "private" }
     });
-    await expect(roomPromise).resolves.toMatchObject({ code: "WS12AB", role: "teacher" });
+    await expect(roomPromise).resolves.toMatchObject({ code: "WS23AB", role: "teacher" });
 
     const received: ServerMessage[] = [];
     transport.subscribe((message) => received.push(message));
@@ -191,6 +441,35 @@ describe("WebSocket collaboration transport", () => {
     transport.leave();
     expect(socket.readyState).toBe(3);
   });
+
+  it("rolls back an invalid local operation before sending it", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.createRoom([firstEvent]);
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+    socket.receive({
+      type: "room-session",
+      session: { code: "WS23AC", role: "student", presence: 2, events: [firstEvent] }
+    });
+    await roomPromise;
+    const received: ServerMessage[] = [];
+    transport.subscribe((message) => received.push(message));
+
+    transport.publish({
+      type: "event-upsert",
+      opId: "invalid-websocket",
+      clientId: "student-client",
+      updatedAt: 100,
+      event: { ...firstEvent, title: "가".repeat(81) }
+    });
+
+    expect(received[0]).toEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
+    expect(received[1]).toEqual(
+      expect.objectContaining({ type: "error", message: expect.stringMatching(/최신 연표/) })
+    );
+    expect(socket.sent.map((message) => JSON.parse(message).type)).not.toContain("event-operation");
+    transport.leave();
+  });
 });
 
 class TestTransport implements CollaborationTransport {
@@ -198,7 +477,7 @@ class TestTransport implements CollaborationTransport {
   joinCalls = 0;
   private listener: ((message: ServerMessage) => void) | null = null;
   private readonly session: RoomSession = {
-    code: "HOOK12",
+    code: "HK23AB",
     role: "teacher",
     presence: 1,
     events: [firstEvent],
@@ -260,9 +539,10 @@ function CollaborationHarness({
       { type: "button", onClick: () => setEvents((current) => [...current, { ...firstEvent, id: "local", title: "로컬 수정" }]) },
       "add local event"
     ),
-    createElement("button", { type: "button", onClick: () => void collaboration.joinRoom("JOIN12") }, "join room"),
+    createElement("button", { type: "button", onClick: () => void collaboration.joinRoom("JN23AB") }, "join room"),
     createElement("output", null, events.map((event) => event.title).join(",")),
-    createElement("output", null, collaboration.status)
+    createElement("output", null, collaboration.status),
+    createElement("output", null, collaboration.error ?? "")
   );
 }
 
@@ -309,4 +589,95 @@ describe("useCollaboration", () => {
     await waitFor(() => expect(screen.getByText("error")).toBeInTheDocument());
     expect(transportFactory).toHaveBeenCalledOnce();
   });
+
+  it("rolls the origin back to a server snapshot and keeps the Korean rejection visible", async () => {
+    const user = userEvent.setup();
+    const transport = new TestTransport();
+    render(createElement(CollaborationHarness, { transport }));
+
+    await user.click(screen.getByRole("button", { name: "create room" }));
+    await user.click(screen.getByRole("button", { name: "add local event" }));
+    await waitFor(() => expect(transport.published).toHaveLength(1));
+
+    await act(async () => {
+      transport.emit({ type: "snapshot", presence: 1, events: [firstEvent] });
+      transport.emit({ type: "error", message: "변경을 적용하지 못해 최신 연표로 되돌렸습니다." });
+    });
+
+    expect(screen.getByText("첫 사건")).toBeInTheDocument();
+    expect(screen.queryByText(/로컬 수정/)).not.toBeInTheDocument();
+    expect(screen.getByText("변경을 적용하지 못해 최신 연표로 되돌렸습니다.")).toBeInTheDocument();
+  });
+
+  it("leaves connected state when the room is ended or expires", async () => {
+    const user = userEvent.setup();
+    const transport = new TestTransport();
+    render(createElement(CollaborationHarness, { transport }));
+
+    await user.click(screen.getByRole("button", { name: "create room" }));
+    expect(screen.getByText("connected")).toBeInTheDocument();
+
+    await act(async () => {
+      transport.emit({ type: "room-ended" });
+    });
+
+    expect(screen.getByText("idle")).toBeInTheDocument();
+  });
 });
+
+describe("CollaborationPanel clipboard feedback", () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
+  afterEach(() => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, "clipboard", originalClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("shows failure when the Clipboard API is missing", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    render(createElement(CollaborationPanel, connectedPanelProps()));
+
+    await user.click(screen.getByRole("button", { name: "코드 복사" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("방 코드를 복사하지 못했습니다.");
+    expect(screen.queryByText("방 코드를 복사했습니다.")).not.toBeInTheDocument();
+  });
+
+  it("shows failure when Clipboard.writeText rejects", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true
+    });
+    render(createElement(CollaborationPanel, connectedPanelProps()));
+
+    await user.click(screen.getByRole("button", { name: "코드 복사" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("방 코드를 복사하지 못했습니다.");
+    expect(screen.queryByText("방 코드를 복사했습니다.")).not.toBeInTheDocument();
+  });
+});
+
+it("uses natural Korean wording for a connected student", () => {
+  render(createElement(CollaborationPanel, { ...connectedPanelProps(), role: "student", presence: 2 }));
+
+  expect(screen.getByText("학생으로 연결됨 · 2명 참여")).toBeInTheDocument();
+});
+
+function connectedPanelProps() {
+  return {
+    roomCode: "AB23CD",
+    role: "teacher" as const,
+    presence: 1,
+    status: "connected" as const,
+    error: null,
+    createRoom: vi.fn(async () => true),
+    joinRoom: vi.fn(async () => true),
+    leaveRoom: vi.fn(),
+    endRoom: vi.fn()
+  };
+}

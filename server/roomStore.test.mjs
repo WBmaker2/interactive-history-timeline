@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WebSocket } from "ws";
+import { isRoomCode } from "../shared/roomCode.mjs";
 import { createCollaborationServer } from "./collaboration-server.mjs";
 import { RoomStore } from "./roomStore.mjs";
 
@@ -28,10 +29,10 @@ function operation(eventId, updatedAt, clientId, overrides = {}) {
 }
 
 test("creates six-character rooms and gives joined students the current snapshot and presence", () => {
-  const store = new RoomStore({ codeGenerator: () => "AB12CD", tokenGenerator: () => "teacher-secret" });
+  const store = new RoomStore({ codeGenerator: () => "AB23CD", tokenGenerator: () => "teacher-secret" });
   const teacher = store.createRoom([event("first")]);
 
-  assert.match(teacher.code, /^[A-Z0-9]{6}$/);
+  assert.equal(isRoomCode(teacher.code), true);
   assert.equal(teacher.role, "teacher");
   assert.equal(teacher.teacherToken, "teacher-secret");
   assert.equal(teacher.presence, 1);
@@ -46,7 +47,7 @@ test("creates six-character rooms and gives joined students the current snapshot
 });
 
 test("deduplicates operations and resolves conflicting upserts by updatedAt then clientId", () => {
-  const store = new RoomStore({ codeGenerator: () => "LWW123" });
+  const store = new RoomStore({ codeGenerator: () => "LWW234" });
   const teacher = store.createRoom([event("shared")]);
   const student = store.joinRoom(teacher.code);
 
@@ -70,7 +71,7 @@ test("deduplicates operations and resolves conflicting upserts by updatedAt then
 });
 
 test("keeps delete tombstones so stale upserts cannot restore a deleted event", () => {
-  const store = new RoomStore({ codeGenerator: () => "DEL123" });
+  const store = new RoomStore({ codeGenerator: () => "DEL234" });
   const teacher = store.createRoom([event("deleted")]);
   const student = store.joinRoom(teacher.code);
 
@@ -95,7 +96,7 @@ test("keeps delete tombstones so stale upserts cannot restore a deleted event", 
 
 test("allows only the teacher to end a room and expires idle rooms after six hours", () => {
   let now = 10 * HOUR;
-  const store = new RoomStore({ codeGenerator: () => "END123", now: () => now });
+  const store = new RoomStore({ codeGenerator: () => "END234", now: () => now });
   const teacher = store.createRoom([]);
   const student = store.joinRoom(teacher.code);
 
@@ -104,12 +105,12 @@ test("allows only the teacher to end a room and expires idle rooms after six hou
   assert.throws(() => store.joinRoom(teacher.code), /찾을 수 없거나 만료된 방/);
 
   const expiringTeacher = store.createRoom([]);
-  now += 6 * HOUR + 1;
+  now += 6 * HOUR;
   assert.throws(() => store.joinRoom(expiringTeacher.code), /찾을 수 없거나 만료된 방/);
 });
 
 test("rejects malformed, duplicate-ID, and oversized event data without changing the room", () => {
-  const store = new RoomStore({ codeGenerator: () => "SAFE12" });
+  const store = new RoomStore({ codeGenerator: () => "SAFE23" });
   assert.throws(() => store.createRoom([event("duplicate"), event("duplicate")]), /중복된 사건 ID/);
   assert.throws(
     () => store.createRoom(Array.from({ length: 201 }, (_, index) => event(`event-${index}`))),
@@ -128,6 +129,22 @@ test("rejects malformed, duplicate-ID, and oversized event data without changing
   assert.deepEqual(store.getSnapshot(teacher.code).events.map((candidate) => candidate.id), ["kept"]);
 });
 
+test("strips unknown identity fields before storing initial events and upserts", () => {
+  const store = new RoomStore({ codeGenerator: () => "SAFE24" });
+  const teacher = store.createRoom([event("initial", { studentName: "저장 금지" })]);
+  const student = store.joinRoom(teacher.code);
+
+  assert.equal("studentName" in store.getSnapshot(teacher.code).events[0], false);
+
+  const result = store.applyOperation(
+    teacher.code,
+    student,
+    operation("upserted", 10, "student-a", { studentName: "방송 금지" })
+  );
+  assert.equal(result.accepted, true);
+  assert.equal("studentName" in store.getSnapshot(teacher.code).events.find((candidate) => candidate.id === "upserted"), false);
+});
+
 test("WebSocket server gives multiple clients snapshots, keeps teacher authority private, and closes a room", async (t) => {
   const server = createCollaborationServer({ port: 0 });
   await server.start();
@@ -138,11 +155,14 @@ test("WebSocket server gives multiple clients snapshots, keeps teacher authority
   const teacherMessages = createMessageQueue(teacher);
   t.after(() => teacher.close());
 
-  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("server-first")] }));
+  teacher.send(
+    JSON.stringify({ type: "create-room", initialEvents: [event("server-first", { studentName: "응답 금지" })] })
+  );
   const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
-  assert.match(teacherSession.session.code, /^[A-Z0-9]{6}$/);
+  assert.equal(isRoomCode(teacherSession.session.code), true);
   assert.equal(teacherSession.session.role, "teacher");
   assert.equal(typeof teacherSession.session.teacherToken, "string");
+  assert.equal("studentName" in teacherSession.session.events[0], false);
 
   const student = await connect(endpoint);
   const studentMessages = createMessageQueue(student);
@@ -158,20 +178,97 @@ test("WebSocket server gives multiple clients snapshots, keeps teacher authority
   student.send(
     JSON.stringify({
       type: "event-operation",
-      operation: operation("server-second", 10, "student-client", { title: "서버 동기화 사건" })
+      operation: operation("server-second", 10, "student-client", {
+        title: "서버 동기화 사건",
+        studentName: "브로드캐스트 금지"
+      })
     })
   );
   const teacherSnapshot = await teacherMessages.take(
     (message) => message.type === "snapshot" && message.events.some((candidate) => candidate.id === "server-second")
   );
   assert.equal(teacherSnapshot.events.length, 2);
+  assert.equal(
+    "studentName" in teacherSnapshot.events.find((candidate) => candidate.id === "server-second"),
+    false
+  );
 
   student.send(JSON.stringify({ type: "end-room" }));
   assert.match((await studentMessages.take((message) => message.type === "error")).message, /교사/);
 
+  const teacherClosed = waitForClose(teacher);
+  const studentClosed = waitForClose(student);
   teacher.send(JSON.stringify({ type: "end-room" }));
   assert.equal((await teacherMessages.take((message) => message.type === "room-ended")).type, "room-ended");
   assert.equal((await studentMessages.take((message) => message.type === "room-ended")).type, "room-ended");
+  await Promise.all([teacherClosed, studentClosed]);
+  assert.equal(server.connectionCount, 0);
+});
+
+test("WebSocket server rejects the 201st event with an authoritative snapshot and Korean error", async (t) => {
+  const server = createCollaborationServer({ port: 0 });
+  await server.start();
+  t.after(async () => server.stop());
+
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+  const teacher = await connect(endpoint);
+  const teacherMessages = createMessageQueue(teacher);
+  t.after(() => teacher.close());
+  const initialEvents = Array.from({ length: 200 }, (_, index) => event(`limit-${index}`));
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents }));
+  const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  const studentMessages = createMessageQueue(student);
+  t.after(() => student.close());
+  student.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+
+  student.send(
+    JSON.stringify({
+      type: "event-operation",
+      operation: operation("limit-200", 100, "student-client", { title: "201번째 사건" })
+    })
+  );
+
+  const snapshot = await studentMessages.take((message) => message.type === "snapshot");
+  const error = await studentMessages.take((message) => message.type === "error");
+  assert.equal(snapshot.events.length, 200);
+  assert.match(error.message, /200개|최신 연표/);
+});
+
+test("WebSocket server broadcasts room-ended and closes all room connections at the exact six-hour boundary", async (t) => {
+  let now = 20 * HOUR;
+  const roomStore = new RoomStore({ now: () => now });
+  const server = createCollaborationServer({ port: 0, roomStore, expiryCheckIntervalMs: 5 });
+  await server.start();
+  t.after(async () => server.stop());
+
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+  const teacher = await connect(endpoint);
+  const teacherMessages = createMessageQueue(teacher);
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("expiry")] }));
+  const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  const studentMessages = createMessageQueue(student);
+  student.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+  const teacherClosed = waitForClose(teacher);
+  const studentClosed = waitForClose(student);
+
+  now += 6 * HOUR;
+
+  const [teacherEnded, studentEnded] = await Promise.all([
+    teacherMessages.take((message) => message.type === "room-ended"),
+    studentMessages.take((message) => message.type === "room-ended"),
+    teacherClosed,
+    studentClosed
+  ]);
+  assert.equal(teacherEnded.type, "room-ended");
+  assert.equal(studentEnded.type, "room-ended");
+  assert.equal(server.connectionCount, 0);
+  assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
 });
 
 function connect(endpoint) {
@@ -179,6 +276,20 @@ function connect(endpoint) {
     const socket = new WebSocket(endpoint);
     socket.once("open", () => resolve(socket));
     socket.once("error", reject);
+  });
+}
+
+function waitForClose(socket) {
+  if (socket.readyState === WebSocket.CLOSED) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Expected WebSocket connection to close.")), 1_000);
+    socket.once("close", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
   });
 }
 

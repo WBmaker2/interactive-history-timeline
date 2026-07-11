@@ -41,6 +41,15 @@ export function validateEventList(events) {
   return valid();
 }
 
+export function sanitizeEventList(events) {
+  const validation = validateEventList(events);
+  if (!validation.ok) {
+    return validation;
+  }
+
+  return { ok: true, value: events.map((event) => sanitizeUserTimelineEvent(event).value) };
+}
+
 export function validateUserTimelineEvent(event) {
   if (!isRecord(event)) {
     return invalid("사건 데이터 형식이 올바르지 않습니다.");
@@ -77,6 +86,28 @@ export function validateUserTimelineEvent(event) {
   return valid();
 }
 
+export function sanitizeUserTimelineEvent(event) {
+  const validation = validateUserTimelineEvent(event);
+  if (!validation.ok) {
+    return validation;
+  }
+
+  return {
+    ok: true,
+    value: {
+      id: event.id,
+      year: event.year,
+      title: event.title,
+      description: event.description,
+      ...(event.imageUrl !== undefined ? { imageUrl: event.imageUrl } : {}),
+      ...(event.groupName !== undefined ? { groupName: event.groupName } : {}),
+      ...(event.groupColor !== undefined ? { groupColor: event.groupColor } : {}),
+      ...(event.category !== undefined ? { category: event.category } : {}),
+      source: "user"
+    }
+  };
+}
+
 export function validateEventOperation(operation) {
   if (!isRecord(operation)) {
     return invalid("협업 작업 형식이 올바르지 않습니다.");
@@ -102,6 +133,37 @@ export function validateEventOperation(operation) {
   return invalid("협업 작업 형식이 올바르지 않습니다.");
 }
 
+export function sanitizeEventOperation(operation) {
+  const validation = validateEventOperation(operation);
+  if (!validation.ok) {
+    return validation;
+  }
+
+  if (operation.type === "event-upsert") {
+    return {
+      ok: true,
+      value: {
+        type: "event-upsert",
+        opId: operation.opId,
+        clientId: operation.clientId,
+        updatedAt: operation.updatedAt,
+        event: sanitizeUserTimelineEvent(operation.event).value
+      }
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      type: "event-delete",
+      opId: operation.opId,
+      clientId: operation.clientId,
+      updatedAt: operation.updatedAt,
+      eventId: operation.eventId
+    }
+  };
+}
+
 export function operationWins(incoming, current) {
   if (!current) {
     return true;
@@ -118,14 +180,15 @@ export function isValidImageSource(value) {
     return true;
   }
 
+  if (RASTER_DATA_URL_PATTERN.test(imageSource)) {
+    return encodedDataUrlBytes(imageSource) <= COLLABORATION_EVENT_LIMITS.maxEncodedImageBytes;
+  }
+
   try {
     const url = new URL(imageSource);
     return url.protocol === "http:" || url.protocol === "https:";
   } catch {
-    if (!RASTER_DATA_URL_PATTERN.test(imageSource)) {
-      return false;
-    }
-    return encodedDataUrlBytes(imageSource) <= COLLABORATION_EVENT_LIMITS.maxEncodedImageBytes;
+    return false;
   }
 }
 

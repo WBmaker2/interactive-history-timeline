@@ -3,8 +3,14 @@ import { WebSocketServer } from "ws";
 import { RoomStore, RoomStoreError } from "./roomStore.mjs";
 
 const DEFAULT_PORT = 8787;
+const DEFAULT_EXPIRY_CHECK_INTERVAL_MS = 1_000;
 
-export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0.1", roomStore = new RoomStore() } = {}) {
+export function createCollaborationServer({
+  port = DEFAULT_PORT,
+  host = "127.0.0.1",
+  roomStore = new RoomStore(),
+  expiryCheckIntervalMs = DEFAULT_EXPIRY_CHECK_INTERVAL_MS
+} = {}) {
   let webSocketServer = null;
   let activePort = null;
   let expiryTimer = null;
@@ -13,6 +19,10 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
   return {
     get port() {
       return activePort;
+    },
+
+    get connectionCount() {
+      return connections.size;
     },
 
     async start() {
@@ -26,7 +36,7 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
       });
       const address = webSocketServer.address();
       activePort = typeof address === "object" && address ? address.port : port;
-      expiryTimer = setInterval(() => roomStore.expireIdleRooms(), 60 * 60 * 1000);
+      expiryTimer = setInterval(expireRoomsAndCloseConnections, expiryCheckIntervalMs);
       expiryTimer.unref?.();
       webSocketServer.on("connection", (socket) => {
         const context = { socket, session: null };
@@ -56,6 +66,10 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
   };
 
   function handleMessage(context, data) {
+    expireRoomsAndCloseConnections();
+    if (!connections.has(context.socket)) {
+      return;
+    }
     const message = parseMessage(data);
     if (!message) {
       send(context.socket, { type: "error", message: "올바르지 않은 협업 요청입니다." });
@@ -97,9 +111,7 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
       if (message.type === "event-operation") {
         const result = roomStore.applyOperation(context.session.code, context.session, message.operation);
         if (!result.accepted) {
-          if (result.reason === "invalid-operation") {
-            send(context.socket, { type: "error", message: "올바르지 않은 협업 작업입니다." });
-          }
+          sendOperationRejection(context);
           return;
         }
         broadcastSnapshot(context.session.code, result.snapshot);
@@ -112,7 +124,7 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
           send(context.socket, { type: "error", message: "방 종료는 교사만 할 수 있습니다." });
           return;
         }
-        broadcastRoomEnded(context.session.code);
+        closeRoomConnections(context.session.code);
         return;
       }
 
@@ -143,6 +155,19 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
     broadcast(code, { type: "snapshot", events: snapshot.events, presence: snapshot.presence });
   }
 
+  function sendOperationRejection(context) {
+    try {
+      const snapshot = roomStore.getSnapshot(context.session.code);
+      send(context.socket, { type: "snapshot", events: snapshot.events, presence: snapshot.presence });
+      send(context.socket, {
+        type: "error",
+        message: "협업 변경을 적용하지 못해 최신 연표로 되돌렸습니다. 사건은 200개까지 추가할 수 있습니다."
+      });
+    } catch {
+      send(context.socket, { type: "error", message: "협업방이 종료되었거나 만료되었습니다." });
+    }
+  }
+
   function broadcastPresence(code) {
     try {
       broadcast(code, { type: "presence", presence: roomStore.getSnapshot(code).presence });
@@ -151,11 +176,19 @@ export function createCollaborationServer({ port = DEFAULT_PORT, host = "127.0.0
     }
   }
 
-  function broadcastRoomEnded(code) {
-    for (const context of connections.values()) {
+  function expireRoomsAndCloseConnections() {
+    for (const code of roomStore.expireIdleRooms()) {
+      closeRoomConnections(code);
+    }
+  }
+
+  function closeRoomConnections(code) {
+    for (const [socket, context] of connections) {
       if (context.session?.code === code) {
-        send(context.socket, { type: "room-ended" });
+        send(socket, { type: "room-ended" });
         context.session = null;
+        connections.delete(socket);
+        socket.close(1000, "room-ended");
       }
     }
   }

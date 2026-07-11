@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { EventImage } from "./components/EventImage";
+import { ROOM_CODE_LENGTH } from "./collaboration/protocol";
 import { defaultEvents } from "./data/defaultEvents";
 import { compressImageFile } from "./lib/imageProcessing";
 import { getStarterLessonPacks } from "./lib/lessonPack";
@@ -112,8 +113,12 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "협업 연표" })).toBeInTheDocument();
     expect(screen.getByText("이 브라우저에서 시연")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "방 만들기" })).toBeInTheDocument();
-    expect(screen.getByLabelText("참여 코드")).toHaveAttribute("maxLength", "6");
+    expect(screen.getByLabelText("참여 코드")).toHaveAttribute("maxLength", String(ROOM_CODE_LENGTH));
     expect(screen.getByRole("button", { name: "참여" })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("참여 코드"), "ab10io23cd");
+    expect(screen.getByLabelText("참여 코드")).toHaveValue("AB23CD");
+    expect(screen.getByRole("button", { name: "참여" })).toBeEnabled();
   });
 
   it("uses import-compatible maximum lengths on event fields", () => {

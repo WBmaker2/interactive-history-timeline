@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   COLLABORATION_EVENT_LIMITS,
   operationWins,
-  validateEventList,
-  validateEventOperation
+  sanitizeEventList,
+  sanitizeEventOperation
 } from "../shared/eventPolicy.mjs";
+import { generateRoomCode, isRoomCode, normalizeRoomCode } from "../shared/roomCode.mjs";
 
 export const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -22,9 +23,9 @@ export class RoomStore {
     this.#tokenGenerator = tokenGenerator;
   }
 
-  createRoom(initialEvents) {
+  createRoom(candidateEvents) {
     this.expireIdleRooms();
-    this.#assertEvents(initialEvents);
+    const initialEvents = this.#sanitizeEvents(candidateEvents);
 
     const code = this.#createUniqueCode();
     const teacherToken = this.#tokenGenerator();
@@ -70,37 +71,38 @@ export class RoomStore {
       return { accepted: false, reason: "not-in-room" };
     }
 
-    const validation = validateEventOperation(operation);
-    if (!validation.ok) {
+    const operationResult = sanitizeEventOperation(operation);
+    if (!operationResult.ok) {
       return { accepted: false, reason: "invalid-operation" };
     }
-    if (room.seenOperationIds.has(operation.opId)) {
+    const sanitizedOperation = operationResult.value;
+    if (room.seenOperationIds.has(sanitizedOperation.opId)) {
       return { accepted: false, reason: "duplicate-operation" };
     }
 
-    const eventId = operation.type === "event-upsert" ? operation.event.id : operation.eventId;
+    const eventId = sanitizedOperation.type === "event-upsert" ? sanitizedOperation.event.id : sanitizedOperation.eventId;
     const current = room.records.get(eventId);
-    room.seenOperationIds.add(operation.opId);
+    room.seenOperationIds.add(sanitizedOperation.opId);
 
-    if (!operationWins(operation, current)) {
+    if (!operationWins(sanitizedOperation, current)) {
       return { accepted: false, reason: "stale-operation" };
     }
 
-    if (operation.type === "event-upsert") {
+    if (sanitizedOperation.type === "event-upsert") {
       const activeEventCount = this.#activeEventCount(room);
       if ((!current || current.deleted) && activeEventCount >= COLLABORATION_EVENT_LIMITS.maxEvents) {
         return { accepted: false, reason: "invalid-operation" };
       }
       room.records.set(eventId, {
-        event: cloneEvent(operation.event),
-        updatedAt: operation.updatedAt,
-        clientId: operation.clientId,
+        event: cloneEvent(sanitizedOperation.event),
+        updatedAt: sanitizedOperation.updatedAt,
+        clientId: sanitizedOperation.clientId,
         deleted: false
       });
     } else {
       room.records.set(eventId, {
-        updatedAt: operation.updatedAt,
-        clientId: operation.clientId,
+        updatedAt: sanitizedOperation.updatedAt,
+        clientId: sanitizedOperation.clientId,
         deleted: true
       });
     }
@@ -131,18 +133,22 @@ export class RoomStore {
 
   expireIdleRooms() {
     const now = this.#now();
+    const expiredCodes = [];
     for (const [code, room] of this.#rooms) {
-      if (now - room.lastActiveAt > ROOM_IDLE_TTL_MS) {
+      if (now - room.lastActiveAt >= ROOM_IDLE_TTL_MS) {
         this.#rooms.delete(code);
+        expiredCodes.push(code);
       }
     }
+    return expiredCodes;
   }
 
-  #assertEvents(events) {
-    const validation = validateEventList(events);
-    if (!validation.ok) {
-      throw new RoomStoreError(validation.message);
+  #sanitizeEvents(events) {
+    const result = sanitizeEventList(events);
+    if (!result.ok) {
+      throw new RoomStoreError(result.message);
     }
+    return result.value;
   }
 
   #getActiveRoom(code) {
@@ -158,7 +164,7 @@ export class RoomStore {
   #createUniqueCode() {
     for (let attempt = 0; attempt < 32; attempt += 1) {
       const code = normalizeRoomCode(this.#codeGenerator());
-      if (/^[A-Z0-9]{6}$/.test(code) && !this.#rooms.has(code)) {
+      if (isRoomCode(code) && !this.#rooms.has(code)) {
         return code;
       }
     }
@@ -178,19 +184,6 @@ export class RoomStore {
       ...(includeTeacherToken ? { teacherToken: room.teacherToken } : {})
     };
   }
-}
-
-function normalizeRoomCode(code) {
-  return typeof code === "string" ? code.trim().toUpperCase() : "";
-}
-
-function generateRoomCode() {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let index = 0; index < 6; index += 1) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return code;
 }
 
 function cloneEvent(event) {

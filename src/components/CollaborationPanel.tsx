@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ROOM_CODE_LENGTH, ROOM_CODE_PATTERN_SOURCE, sanitizeRoomCodeInput } from "../collaboration/protocol";
 import { isWebSocketCollaborationConfigured } from "../collaboration/transport";
 import type { CollaborationController } from "../collaboration/useCollaboration";
 
@@ -26,7 +27,10 @@ export function CollaborationPanel({
       return;
     }
     try {
-      await navigator.clipboard?.writeText(roomCode);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(roomCode);
       setCopyMessage("방 코드를 복사했습니다.");
     } catch {
       setCopyMessage("방 코드를 복사하지 못했습니다.");
@@ -75,12 +79,13 @@ export function CollaborationPanel({
             type="text"
             inputMode="text"
             autoComplete="off"
-            maxLength={6}
+            maxLength={ROOM_CODE_LENGTH}
+            pattern={ROOM_CODE_PATTERN_SOURCE}
             value={joinCode}
             placeholder="6자리 코드"
-            onChange={(event) => setJoinCode(event.target.value.toUpperCase())}
+            onChange={(event) => setJoinCode(sanitizeRoomCodeInput(event.target.value))}
           />
-          <button type="button" className="secondary-button" disabled={isConnecting || joinCode.length !== 6} onClick={() => void joinRoom(joinCode)}>
+          <button type="button" className="secondary-button" disabled={isConnecting || joinCode.length !== ROOM_CODE_LENGTH} onClick={() => void joinRoom(joinCode)}>
             참여
           </button>
         </div>
@@ -97,7 +102,7 @@ function statusLabel(status: CollaborationController["status"], presence: number
     return "협업방에 연결하는 중입니다.";
   }
   if (status === "connected") {
-    return `${role === "teacher" ? "교사" : "학생"}로 연결됨 · ${presence}명 참여`;
+    return `${role === "teacher" ? "교사로" : "학생으로"} 연결됨 · ${presence}명 참여`;
   }
   if (status === "error") {
     return "협업방 연결을 확인해 주세요.";

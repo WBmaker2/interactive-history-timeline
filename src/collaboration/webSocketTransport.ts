@@ -1,5 +1,10 @@
 import type { EventOperation, RoomSession, ServerMessage } from "./protocol";
-import { normalizeRoomCode, validateEventOperation, validateRoomEvents } from "./protocol";
+import {
+  isRoomCode,
+  normalizeRoomCode,
+  sanitizeEventOperation,
+  sanitizeRoomEvents
+} from "./protocol";
 import type { CollaborationTransport } from "./transport";
 
 type WebSocketLike = {
@@ -35,16 +40,16 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
 
   return {
     createRoom(initialEvents) {
-      const validationMessage = validateRoomEvents(initialEvents);
-      if (validationMessage) {
-        return Promise.reject(new Error(validationMessage));
+      const eventResult = sanitizeRoomEvents(initialEvents);
+      if (!eventResult.ok) {
+        return Promise.reject(new Error(eventResult.message));
       }
-      return connect({ type: "create-room", initialEvents });
+      return connect({ type: "create-room", initialEvents: eventResult.value });
     },
 
     joinRoom(code) {
       const normalizedCode = normalizeRoomCode(code);
-      if (!/^[A-Z0-9]{6}$/.test(normalizedCode)) {
+      if (!isRoomCode(normalizedCode)) {
         return Promise.reject(new Error("방 코드는 6자리 영문 또는 숫자로 입력해 주세요."));
       }
       return connect({ type: "join-room", code: normalizedCode });
@@ -55,11 +60,12 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
         emit({ type: "error", message: "먼저 협업방에 참여해 주세요." });
         return;
       }
-      if (validateEventOperation(operation)) {
-        emit({ type: "error", message: "올바르지 않은 협업 작업입니다." });
+      const operationResult = sanitizeEventOperation(operation);
+      if (!operationResult.ok) {
+        emitRejection("올바르지 않은 협업 작업입니다.");
         return;
       }
-      send({ type: "event-operation", operation });
+      send({ type: "event-operation", operation: operationResult.value });
     },
 
     subscribe(listener) {
@@ -165,5 +171,12 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
 
   function emit(message: ServerMessage) {
     listeners.forEach((listener) => listener(message));
+  }
+
+  function emitRejection(message: string) {
+    if (roomSession) {
+      emit({ type: "snapshot", events: roomSession.events.map((event) => ({ ...event })), presence: roomSession.presence });
+    }
+    emit({ type: "error", message: `${message} 최신 연표로 되돌렸습니다.` });
   }
 }

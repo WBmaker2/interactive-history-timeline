@@ -42,6 +42,8 @@ export function useCollaboration({
 }: CollaborationOptions): CollaborationController {
   const [state, setState] = useState<CollaborationState>(IDLE_STATE);
   const clientIdRef = useRef(createClientId());
+  const userEventsRef = useRef(userEvents);
+  userEventsRef.current = userEvents;
   const previousEventsRef = useRef(cloneEvents(userEvents));
   const applyingRemoteSnapshotRef = useRef(false);
   const transportRef = useRef<CollaborationTransport | null>(null);
@@ -198,12 +200,13 @@ export function useCollaboration({
   }
 
   function applyRemoteSnapshot(events: UserTimelineEvent[]) {
-    if (eventsMatchList(userEvents, events)) {
+    if (eventsMatchList(userEventsRef.current, events)) {
       previousEventsRef.current = cloneEvents(events);
       return;
     }
     applyingRemoteSnapshotRef.current = true;
     previousEventsRef.current = cloneEvents(events);
+    userEventsRef.current = cloneEvents(events);
     setUserEvents(cloneEvents(events));
     onPersistenceRequestRef.current?.();
   }

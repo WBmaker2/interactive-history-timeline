@@ -1,13 +1,16 @@
 import type { UserTimelineEvent } from "../types";
 import {
+  COLLABORATION_EVENT_LIMITS,
   createClientId,
+  generateRoomCode,
   isRoomCode,
   normalizeRoomCode,
   type EventOperation,
   type RoomSession,
   type ServerMessage,
-  validateEventOperation,
-  validateRoomEvents
+  sanitizeEventOperation,
+  sanitizeRoomEvents,
+  validateEventOperation
 } from "./protocol";
 import type { CollaborationTransport } from "./transport";
 
@@ -37,13 +40,16 @@ type EventRecord = {
 type WireMessage =
   | { type: "join-request"; clientId: string }
   | { type: "room-session"; targetId: string; session: Omit<RoomSession, "role" | "teacherToken"> }
-  | { type: "event-operation"; operation: EventOperation }
-  | { type: "snapshot"; events: UserTimelineEvent[]; presence: number }
+  | { type: "event-operation"; senderId: string; operation: EventOperation }
+  | { type: "snapshot"; events: UserTimelineEvent[]; presence: number; targetId?: string }
+  | { type: "snapshot-request"; clientId: string }
+  | { type: "operation-error"; targetId: string; message: string }
   | { type: "presence"; presence: number }
   | { type: "leave"; clientId: string }
   | { type: "room-ended" };
 
 const DEFAULT_JOIN_TIMEOUT_MS = 4_000;
+const REJECTION_SUFFIX = "최신 연표로 되돌렸습니다.";
 
 export function createBroadcastTransport(options: BroadcastTransportOptions = {}): CollaborationTransport {
   const BroadcastChannelConstructor = options.BroadcastChannel ?? globalThis.BroadcastChannel;
@@ -82,8 +88,16 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
     }
 
     if (message.type === "room-session" && message.targetId === clientId && !roomSession && pendingJoin) {
-      const session: RoomSession = { ...message.session, role: "student" };
       const pending = pendingJoin;
+      const eventResult = sanitizeRoomEvents(message.session.events);
+      if (!eventResult.ok || !isValidPresence(message.session.presence)) {
+        cleanup(false);
+        const error = new Error("올바르지 않은 협업 스냅샷을 받았습니다.");
+        emit({ type: "error", message: error.message });
+        pending.reject(error);
+        return;
+      }
+      const session: RoomSession = { ...message.session, events: eventResult.value, role: "student" };
       roomSession = session;
       replaceRecords(session.events);
       clearPendingJoin();
@@ -93,18 +107,41 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
     }
 
     if (message.type === "event-operation" && roomSession?.role === "teacher") {
-      if (applyOperation(message.operation)) {
+      const result = applyOperation(message.operation);
+      if (result.accepted) {
         const snapshot = { type: "snapshot" as const, events: snapshotEvents(), presence: studentIds.size + 1 };
         emit(snapshot);
         channel?.postMessage(snapshot);
+      } else {
+        sendOperationRejection(message.senderId, result.message);
       }
       return;
     }
 
-    if (message.type === "snapshot" && roomSession) {
-      roomSession = { ...roomSession, events: message.events, presence: message.presence };
-      replaceRecords(message.events);
-      emit(message);
+    if (message.type === "snapshot" && roomSession && (!message.targetId || message.targetId === clientId)) {
+      if (roomSession.role === "teacher") {
+        return;
+      }
+      const eventResult = sanitizeRoomEvents(message.events);
+      if (!eventResult.ok || !isValidPresence(message.presence)) {
+        emit({ type: "error", message: "올바르지 않은 스냅샷을 거부하고 최신 연표를 다시 요청했습니다." });
+        channel?.postMessage({ type: "snapshot-request", clientId } satisfies WireMessage);
+        return;
+      }
+      const snapshot = { type: "snapshot" as const, events: eventResult.value, presence: message.presence };
+      roomSession = { ...roomSession, events: snapshot.events, presence: snapshot.presence };
+      replaceRecords(snapshot.events);
+      emit(snapshot);
+      return;
+    }
+
+    if (message.type === "snapshot-request" && roomSession?.role === "teacher") {
+      sendAuthoritativeSnapshot(message.clientId);
+      return;
+    }
+
+    if (message.type === "operation-error" && message.targetId === clientId && roomSession) {
+      emit({ type: "error", message: message.message });
       return;
     }
 
@@ -130,9 +167,9 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
 
   return {
     async createRoom(initialEvents) {
-      const validationMessage = validateRoomEvents(initialEvents);
-      if (validationMessage) {
-        throw new Error(validationMessage);
+      const eventResult = sanitizeRoomEvents(initialEvents);
+      if (!eventResult.ok) {
+        throw new Error(eventResult.message);
       }
       if (roomSession) {
         throw new Error("이미 협업방에 참여 중입니다.");
@@ -143,8 +180,8 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
         throw new Error("방 코드는 6자리 영문 또는 숫자여야 합니다.");
       }
       openChannel(code);
-      roomSession = { code, role: "teacher", events: cloneEvents(initialEvents), presence: 1, teacherToken: createClientId() };
-      replaceRecords(initialEvents);
+      roomSession = { code, role: "teacher", events: cloneEvents(eventResult.value), presence: 1, teacherToken: createClientId() };
+      replaceRecords(eventResult.value);
       studentIds = new Set();
       return roomSession;
     },
@@ -175,18 +212,26 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
         return;
       }
       if (validateEventOperation(operation)) {
-        emit({ type: "error", message: "올바르지 않은 협업 작업입니다." });
+        emitLocalRejection("올바르지 않은 협업 작업입니다.");
         return;
       }
 
       if (roomSession.role === "teacher") {
-        if (applyOperation(operation)) {
+        const result = applyOperation(operation);
+        if (result.accepted) {
           const snapshot = { type: "snapshot" as const, events: snapshotEvents(), presence: studentIds.size + 1 };
           emit(snapshot);
           channel?.postMessage(snapshot);
+        } else {
+          emitLocalRejection(result.message);
         }
       } else {
-        channel?.postMessage({ type: "event-operation", operation } satisfies WireMessage);
+        const result = prepareOperation(operation);
+        if (!result.ok) {
+          emitLocalRejection(result.message);
+          return;
+        }
+        channel?.postMessage({ type: "event-operation", senderId: clientId, operation: result.value } satisfies WireMessage);
       }
     },
 
@@ -259,22 +304,91 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
     seenOperationIds = new Set();
   }
 
-  function applyOperation(operation: EventOperation): boolean {
-    if (seenOperationIds.has(operation.opId)) {
-      return false;
+  function prepareOperation(operation: EventOperation): { ok: true; value: EventOperation } | { ok: false; message: string } {
+    const result = sanitizeEventOperation(operation);
+    if (!result.ok) {
+      return result;
     }
-    seenOperationIds.add(operation.opId);
-    const eventId = operation.type === "event-upsert" ? operation.event.id : operation.eventId;
+
+    const sanitizedOperation = result.value;
+    const eventId = sanitizedOperation.type === "event-upsert" ? sanitizedOperation.event.id : sanitizedOperation.eventId;
     const current = records.get(eventId);
-    if (current && (operation.updatedAt < current.updatedAt || (operation.updatedAt === current.updatedAt && operation.clientId <= current.clientId))) {
-      return false;
+    if (
+      sanitizedOperation.type === "event-upsert" &&
+      (!current || current.deleted) &&
+      activeEventCount() >= COLLABORATION_EVENT_LIMITS.maxEvents
+    ) {
+      return { ok: false, message: `협업 연표에는 사건을 ${COLLABORATION_EVENT_LIMITS.maxEvents}개까지만 추가할 수 있습니다.` };
     }
-    if (operation.type === "event-upsert") {
-      records.set(eventId, { event: cloneEvent(operation.event), updatedAt: operation.updatedAt, clientId: operation.clientId, deleted: false });
+
+    return { ok: true, value: sanitizedOperation };
+  }
+
+  function applyOperation(operation: EventOperation): { accepted: true } | { accepted: false; message: string } {
+    const prepared = prepareOperation(operation);
+    if (!prepared.ok) {
+      return { accepted: false, message: prepared.message };
+    }
+    const sanitizedOperation = prepared.value;
+    if (seenOperationIds.has(sanitizedOperation.opId)) {
+      return { accepted: false, message: "이미 처리한 협업 작업입니다." };
+    }
+    seenOperationIds.add(sanitizedOperation.opId);
+    const eventId = sanitizedOperation.type === "event-upsert" ? sanitizedOperation.event.id : sanitizedOperation.eventId;
+    const current = records.get(eventId);
+    if (
+      current &&
+      (sanitizedOperation.updatedAt < current.updatedAt ||
+        (sanitizedOperation.updatedAt === current.updatedAt && sanitizedOperation.clientId <= current.clientId))
+    ) {
+      return { accepted: false, message: "더 최신인 협업 변경이 이미 적용되었습니다." };
+    }
+    if (sanitizedOperation.type === "event-upsert") {
+      records.set(eventId, {
+        event: cloneEvent(sanitizedOperation.event),
+        updatedAt: sanitizedOperation.updatedAt,
+        clientId: sanitizedOperation.clientId,
+        deleted: false
+      });
     } else {
-      records.set(eventId, { updatedAt: operation.updatedAt, clientId: operation.clientId, deleted: true });
+      records.set(eventId, {
+        updatedAt: sanitizedOperation.updatedAt,
+        clientId: sanitizedOperation.clientId,
+        deleted: true
+      });
     }
-    return true;
+    return { accepted: true };
+  }
+
+  function activeEventCount(): number {
+    return [...records.values()].filter((record) => !record.deleted).length;
+  }
+
+  function authoritativeSnapshot(): Extract<ServerMessage, { type: "snapshot" }> {
+    return {
+      type: "snapshot",
+      events: snapshotEvents(),
+      presence: roomSession?.role === "teacher" ? studentIds.size + 1 : roomSession?.presence ?? 1
+    };
+  }
+
+  function emitLocalRejection(message: string) {
+    emit(authoritativeSnapshot());
+    emit({ type: "error", message: `${message} ${REJECTION_SUFFIX}` });
+  }
+
+  function sendAuthoritativeSnapshot(targetId: string) {
+    const snapshot = authoritativeSnapshot();
+    channel?.postMessage({ ...snapshot, targetId } satisfies WireMessage);
+  }
+
+  function sendOperationRejection(targetId: string, message: string) {
+    sendAuthoritativeSnapshot(targetId);
+    channel?.postMessage({
+      type: "operation-error",
+      targetId,
+      message: `${message} ${REJECTION_SUFFIX}`
+    } satisfies WireMessage);
   }
 
   function snapshotEvents(): UserTimelineEvent[] {
@@ -285,19 +399,14 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
   }
 }
 
+function isValidPresence(value: number): boolean {
+  return Number.isInteger(value) && value >= 1;
+}
+
 function cloneEvent(event: UserTimelineEvent): UserTimelineEvent {
   return { ...event };
 }
 
 function cloneEvents(events: UserTimelineEvent[]): UserTimelineEvent[] {
   return events.map(cloneEvent);
-}
-
-function generateRoomCode(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let index = 0; index < 6; index += 1) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return code;
 }
