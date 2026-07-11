@@ -27,7 +27,7 @@ export function ClassSummary({ events, selectedEvent, userEventCount }: ClassSum
         <strong>{rangeLabel}</strong>
       </div>
       <div className="summary-item summary-item-wide">
-        <span className="summary-label">선택</span>
+        <span className="summary-label">선택 사건</span>
         <strong>{selectedEvent ? selectedEvent.title : "선택 없음"}</strong>
       </div>
     </section>

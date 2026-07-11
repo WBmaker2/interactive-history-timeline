@@ -19,7 +19,17 @@ type EventFormProps = {
   resetKey?: string;
   onCancel?: () => void;
   onSubmit: (input: EventInput) => boolean;
+  yearInputRef?: React.RefObject<HTMLInputElement | null>;
 };
+
+const groupColors = [
+  { value: "blue", label: "파랑" },
+  { value: "green", label: "초록" },
+  { value: "amber", label: "호박" },
+  { value: "rose", label: "핑크" },
+  { value: "violet", label: "보라" },
+  { value: "slate", label: "회색" }
+] as const;
 
 export function EventForm({
   errorMessage,
@@ -27,7 +37,8 @@ export function EventForm({
   mode = "add",
   resetKey = "add",
   onSubmit,
-  onCancel
+  onCancel,
+  yearInputRef
 }: EventFormProps) {
   const [input, setInput] = useState<EventInput>(blankInput);
   const yearId = useId();
@@ -87,6 +98,7 @@ export function EventForm({
         <span>연도</span>
         <input
           id={yearId}
+          ref={yearInputRef}
           name="year"
           type="number"
           inputMode="numeric"
@@ -124,65 +136,72 @@ export function EventForm({
         />
       </label>
 
-      <label className="field" htmlFor={imageUrlId}>
-        <span>이미지 URL 선택</span>
-        <input
-          id={imageUrlId}
-          name="imageUrl"
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          maxLength={IMPORT_LIMITS.imageSource}
-          placeholder="https://example.com/image.jpg…"
-          value={input.imageUrl}
-          onChange={(event) => updateField("imageUrl", event.target.value)}
-        />
-      </label>
+      <details className="optional-event-fields" role="group" aria-label="모둠·이미지 추가 정보">
+        <summary>모둠·이미지 추가 정보</summary>
+        <div className="optional-event-fields-content">
+          <label className="field" htmlFor={imageUrlId}>
+            <span>이미지 URL 선택</span>
+            <input
+              id={imageUrlId}
+              name="imageUrl"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              maxLength={IMPORT_LIMITS.imageSource}
+              placeholder="https://example.com/image.jpg…"
+              value={input.imageUrl}
+              onChange={(event) => updateField("imageUrl", event.target.value)}
+            />
+          </label>
 
-      <label className="field" htmlFor={groupNameId}>
-        <span>그룹 이름</span>
-        <input
-          id={groupNameId}
-          name="groupName"
-          type="text"
-          autoComplete="off"
-          maxLength={IMPORT_LIMITS.groupName}
-          placeholder="예: 1조"
-          value={toInputField(input.groupName)}
-          onChange={(event) => updateField("groupName", event.target.value)}
-        />
-      </label>
+          <label className="field" htmlFor={groupNameId}>
+            <span>그룹 이름</span>
+            <input
+              id={groupNameId}
+              name="groupName"
+              type="text"
+              autoComplete="off"
+              maxLength={IMPORT_LIMITS.groupName}
+              placeholder="예: 1조"
+              value={toInputField(input.groupName)}
+              onChange={(event) => updateField("groupName", event.target.value)}
+            />
+          </label>
 
-      <label className="field" htmlFor={categoryId}>
-        <span>카테고리</span>
-        <input
-          id={categoryId}
-          name="category"
-          type="text"
-          autoComplete="off"
-          maxLength={IMPORT_LIMITS.category}
-          placeholder="예: 정치, 문화, 전쟁"
-          value={toInputField(input.category)}
-          onChange={(event) => updateField("category", event.target.value)}
-        />
-      </label>
+          <label className="field" htmlFor={categoryId}>
+            <span>카테고리</span>
+            <input
+              id={categoryId}
+              name="category"
+              type="text"
+              autoComplete="off"
+              maxLength={IMPORT_LIMITS.category}
+              placeholder="예: 정치, 문화, 전쟁"
+              value={toInputField(input.category)}
+              onChange={(event) => updateField("category", event.target.value)}
+            />
+          </label>
 
-      <label className="field" htmlFor={groupColorId}>
-        <span>그룹 색상</span>
-        <select
-          id={groupColorId}
-          name="groupColor"
-          value={input.groupColor ?? "blue"}
-          onChange={(event) => updateField("groupColor", event.target.value)}
-        >
-          <option value="blue">파랑</option>
-          <option value="green">초록</option>
-          <option value="amber">호박</option>
-          <option value="rose">핑크</option>
-          <option value="violet">보라</option>
-          <option value="slate">회색</option>
-        </select>
-      </label>
+          <fieldset className="group-color-fieldset" aria-labelledby={groupColorId}>
+            <legend id={groupColorId}>그룹 색상</legend>
+            <div className="color-swatch-list" role="radiogroup" aria-label="그룹 색상">
+              {groupColors.map((color) => (
+                <label className={`color-swatch token-${color.value}`} key={color.value}>
+                  <input
+                    type="radio"
+                    name="groupColor"
+                    value={color.value}
+                    checked={(input.groupColor ?? "blue") === color.value}
+                    onChange={(event) => updateField("groupColor", event.target.value)}
+                  />
+                  <span className="color-swatch-dot" aria-hidden="true" />
+                  <span>{color.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      </details>
 
       {errorMessage ? (
         <p className="form-message error" role="alert">

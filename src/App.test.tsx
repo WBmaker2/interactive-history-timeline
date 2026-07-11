@@ -110,6 +110,71 @@ describe("App", () => {
     );
   });
 
+  it("keeps group and image information collapsed until a student needs it", () => {
+    render(<App />);
+
+    const optionalDetails = screen.getByRole("group", { name: "모둠·이미지 추가 정보" });
+    expect(optionalDetails).not.toHaveAttribute("open");
+    expect(screen.getByRole("radio", { name: "파랑" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "핑크" })).not.toBeChecked();
+  });
+
+  it("moves the mobile workspace to the new timeline card after adding an event", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /측우기 정리/ })).toHaveFocus();
+    });
+  });
+
+  it("moves the mobile workspace to detail when a timeline event is selected", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /훈민정음 창제/ }));
+
+    expect(screen.getByRole("tab", { name: "상세" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "선택한 사건" })).toHaveFocus();
+    });
+  });
+
+  it("moves the mobile workspace to input and focuses the year when editing", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+    await user.click(screen.getByRole("button", { name: /측우기 정리/ }));
+    await user.click(screen.getByRole("button", { name: "사건 수정" }));
+
+    expect(screen.getByRole("tab", { name: "입력" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(screen.getByLabelText("연도")).toHaveFocus();
+    });
+  });
+
+  it("applies a selected starter pack directly to the classroom timeline", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByText("교사 도구"));
+    await user.click(screen.getByRole("button", { name: "예시 수업팩 적용" }));
+
+    expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /집현전 설치/ })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("예시 수업팩을 연표에 적용했습니다.");
+  });
+
   it("shows a persistent export backup alert when saved events are corrupt", () => {
     localStorage.setItem("historyTimeline:userEvents", "{bad");
 
@@ -179,7 +244,7 @@ describe("App", () => {
     await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
     await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
     await user.type(screen.getByLabelText("그룹 이름"), "4조");
-    await user.selectOptions(screen.getByLabelText("그룹 색상"), "rose");
+    await user.click(screen.getByRole("radio", { name: "핑크" }));
     await user.type(screen.getByLabelText("카테고리"), "과학");
     await user.click(screen.getByRole("button", { name: "사건 추가" }));
 

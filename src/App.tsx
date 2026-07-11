@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ClassSummary } from "./components/ClassSummary";
 import { EventDetailPanel } from "./components/EventDetailPanel";
 import { EventForm } from "./components/EventForm";
+import { MobileWorkspaceNav, type MobileWorkspaceTab } from "./components/MobileWorkspaceNav";
+import { StatusToast } from "./components/StatusToast";
 import { Timeline } from "./components/Timeline";
 import { Toolbar } from "./components/Toolbar";
 import { defaultEvents } from "./data/defaultEvents";
@@ -11,12 +13,9 @@ import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./
 import type { EventInput, ExportPayload, UserTimelineEvent, ViewMode } from "./types";
 
 type ToolMessage = {
-  tone: "success" | "error";
+  tone: "success" | "neutral" | "error";
   text: string;
 };
-
-const TEACHER_GUIDE_URL =
-  "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
 const DEFAULT_EVENT_IDS = new Set(defaultEvents.map((event) => event.id));
 
 export default function App() {
@@ -34,9 +33,14 @@ export default function App() {
     initialSavedState.loadWarning ?? null
   );
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<MobileWorkspaceTab>("input");
+  const [focusTarget, setFocusTarget] = useState<MobileWorkspaceTab | null>(null);
   const [formResetVersion, setFormResetVersion] = useState(0);
   const [eventsSaveRequestVersion, setEventsSaveRequestVersion] = useState(0);
   const eventsSaveRequestedRef = useRef(false);
+  const yearInputRef = useRef<HTMLInputElement | null>(null);
+  const timelinePanelRef = useRef<HTMLDivElement | null>(null);
+  const detailPanelRef = useRef<HTMLDivElement | null>(null);
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
   const selectedEvent = events.find((event) => event.id === selectedEventId) ?? events[0];
@@ -65,6 +69,30 @@ export default function App() {
   useEffect(() => {
     saveViewMode(viewMode);
   }, [viewMode]);
+
+  useEffect(() => {
+    if (!focusTarget) {
+      return;
+    }
+
+    if (focusTarget === "input") {
+      yearInputRef.current?.focus();
+    }
+
+    if (focusTarget === "timeline") {
+      timelinePanelRef.current?.querySelector<HTMLButtonElement>(".timeline-card[data-selected='true']")?.focus();
+    }
+
+    if (focusTarget === "detail") {
+      const heading = detailPanelRef.current?.querySelector<HTMLHeadingElement>("h2");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+    }
+
+    setFocusTarget(null);
+  }, [focusTarget, selectedEventId]);
 
   function requestEventsSave() {
     eventsSaveRequestedRef.current = true;
@@ -104,6 +132,8 @@ export default function App() {
 
     setUserEvents((current) => sortEvents([...current, result.value]));
     setSelectedEventId(result.value.id);
+    setActiveWorkspaceTab("timeline");
+    setFocusTarget("timeline");
     setFormError("");
     setToolMessage({ tone: "success", text: `${result.value.title} 사건을 연표에 추가했습니다.` });
     requestEventsSave();
@@ -116,6 +146,8 @@ export default function App() {
       setEditingEventId(eventId);
       setFormError("");
       setToolMessage(null);
+      setActiveWorkspaceTab("input");
+      setFocusTarget("input");
     }
   }
 
@@ -194,6 +226,8 @@ export default function App() {
       setFormResetVersion((version) => version + 1);
       setUserEvents(result.value);
       setSelectedEventId(result.value[0]?.id ?? defaultEvents[0]?.id ?? "");
+      setActiveWorkspaceTab("timeline");
+      setFocusTarget("timeline");
       setToolMessage({ tone: "success", text: `${result.value.length}개의 사건을 가져왔습니다.` });
       requestEventsSave();
     } catch {
@@ -210,6 +244,29 @@ export default function App() {
   function handleExportStarter() {
     downloadJsonPayload(buildStarterLessonPayload(starterPackId), "history-timeline-starter.json");
     setToolMessage({ tone: "success", text: "예시 JSON 파일을 준비했습니다." });
+  }
+
+  function handleApplyStarter(packId: string) {
+    const pack = starterPacks.find((candidate) => candidate.id === packId) ?? starterPacks[0];
+    if (!pack) {
+      setToolMessage({ tone: "error", text: "적용할 예시 수업팩을 찾을 수 없습니다." });
+      return;
+    }
+
+    if (userEvents.length > 0 && !window.confirm("예시 수업팩으로 학생 추가 사건을 바꿀까요?")) {
+      setToolMessage({ tone: "neutral", text: "예시 수업팩 적용을 취소했습니다." });
+      return;
+    }
+
+    const nextUserEvents = sortEvents([...pack.events]) as UserTimelineEvent[];
+    setUserEvents(nextUserEvents);
+    setEditingEventId(null);
+    setFormResetVersion((version) => version + 1);
+    setSelectedEventId(nextUserEvents[0]?.id ?? defaultEvents[0]?.id ?? "");
+    setActiveWorkspaceTab("timeline");
+    setFocusTarget("timeline");
+    setToolMessage({ tone: "success", text: "예시 수업팩을 연표에 적용했습니다." });
+    requestEventsSave();
   }
 
   function downloadJsonPayload(payload: ExportPayload, filename: string) {
@@ -255,6 +312,8 @@ export default function App() {
   function handleSelectEvent(eventId: string) {
     setSelectedEventId(eventId);
     setEditingEventId(null);
+    setActiveWorkspaceTab("detail");
+    setFocusTarget("detail");
   }
 
   return (
@@ -267,19 +326,6 @@ export default function App() {
             조선의 건국부터 병자호란까지 주요 사건을 살펴보고, 모둠에서 조사한 사건을 직접 더해
             보세요.
           </p>
-          <a
-            className="teacher-guide-link"
-            href={TEACHER_GUIDE_URL}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="교사용 수업 가이드 바로가기"
-          >
-            교사용 수업 가이드
-          </a>
-          <p className="collaboration-roadmap-note">
-            현재 버전은 연표 데이터가 이 기기의 브라우저(localStorage)에만 저장됩니다. 다음 단계에서는
-            교사방 생성 후 조인 코드로 실시간 공동 연표 협업을 제공할 예정입니다.
-          </p>
         </div>
         <Toolbar
           starterPackId={starterPackId}
@@ -288,10 +334,12 @@ export default function App() {
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           onExportStarter={handleExportStarter}
+          onApplyStarter={handleApplyStarter}
           onExport={handleExport}
           onImportFile={handleImportFile}
           onReset={handleReset}
         />
+        <MobileWorkspaceNav activeTab={activeWorkspaceTab} onTabChange={setActiveWorkspaceTab} />
       </header>
 
       <ClassSummary events={events} selectedEvent={selectedEvent} userEventCount={userEvents.length} />
@@ -304,32 +352,35 @@ export default function App() {
         </p>
       ) : null}
 
-      {toolMessage ? (
-        <p className={`tool-message ${toolMessage.tone}`} role={toolMessage.tone === "error" ? "alert" : "status"}>
-          {toolMessage.text}
-        </p>
-      ) : null}
+      {toolMessage ? <StatusToast tone={toolMessage.tone} message={toolMessage.text} onDismiss={() => setToolMessage(null)} /> : null}
 
       <div className="workspace-grid">
-        <EventForm
-          errorMessage={formError}
-          initialInput={editingInput}
-          resetKey={formResetKey}
-          mode={editingEventId ? "edit" : "add"}
-          onCancel={editingEventId ? handleCancelEdit : undefined}
-          onSubmit={handleSubmitEvent}
-        />
-        <Timeline
-          events={events}
-          selectedEventId={selectedEvent?.id ?? ""}
-          viewMode={viewMode}
-          onSelectEvent={handleSelectEvent}
-        />
-        <EventDetailPanel
-          event={selectedEvent}
-          onEdit={selectedEvent?.source === "user" ? () => handleEdit(selectedEvent.id) : undefined}
-          onDelete={selectedEvent?.source === "user" ? () => handleDelete(selectedEvent.id) : undefined}
-        />
+        <div id="workspace-input" className="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-input" data-active={activeWorkspaceTab === "input"}>
+          <EventForm
+            errorMessage={formError}
+            initialInput={editingInput}
+            resetKey={formResetKey}
+            mode={editingEventId ? "edit" : "add"}
+            onCancel={editingEventId ? handleCancelEdit : undefined}
+            onSubmit={handleSubmitEvent}
+            yearInputRef={yearInputRef}
+          />
+        </div>
+        <div id="workspace-timeline" ref={timelinePanelRef} className="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-timeline" data-active={activeWorkspaceTab === "timeline"}>
+          <Timeline
+            events={events}
+            selectedEventId={selectedEvent?.id ?? ""}
+            viewMode={viewMode}
+            onSelectEvent={handleSelectEvent}
+          />
+        </div>
+        <div id="workspace-detail" ref={detailPanelRef} className="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-detail" data-active={activeWorkspaceTab === "detail"}>
+          <EventDetailPanel
+            event={selectedEvent}
+            onEdit={selectedEvent?.source === "user" ? () => handleEdit(selectedEvent.id) : undefined}
+            onDelete={selectedEvent?.source === "user" ? () => handleDelete(selectedEvent.id) : undefined}
+          />
+        </div>
       </div>
     </main>
   );
