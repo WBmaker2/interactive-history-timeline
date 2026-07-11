@@ -1,9 +1,11 @@
 import type { ExportPayload, UserTimelineEvent, ViewMode } from "../types";
+import { defaultEvents } from "../data/defaultEvents";
 import { isGroupColor } from "./timeline";
-import { EXPORT_SCHEMA_VERSION, sortEvents } from "./timeline";
+import { EXPORT_SCHEMA_VERSION, normalizeTimelineEventIds, sortEvents } from "./timeline";
 
 export const USER_EVENTS_STORAGE_KEY = "historyTimeline:userEvents";
 export const VIEW_MODE_STORAGE_KEY = "historyTimeline:viewMode";
+const DEFAULT_EVENT_IDS = new Set(defaultEvents.map((event) => event.id));
 
 export type SaveResult =
   | { ok: true }
@@ -73,7 +75,7 @@ function loadEvents(): Pick<SavedState, "events" | "loadWarning"> {
       return { events: [], loadWarning: "corrupt-events" };
     }
 
-    return { events: sortEvents(events) };
+    return { events: sortEvents(normalizeTimelineEventIds(events, DEFAULT_EVENT_IDS)) };
   } catch {
     return { events: [], loadWarning: "corrupt-events" };
   }

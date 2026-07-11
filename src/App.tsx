@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ClassSummary } from "./components/ClassSummary";
 import { EventDetailPanel } from "./components/EventDetailPanel";
 import { EventForm } from "./components/EventForm";
@@ -35,6 +35,8 @@ export default function App() {
   );
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [formResetVersion, setFormResetVersion] = useState(0);
+  const [eventsSaveRequestVersion, setEventsSaveRequestVersion] = useState(0);
+  const eventsSaveRequestedRef = useRef(false);
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
   const selectedEvent = events.find((event) => event.id === selectedEventId) ?? events[0];
@@ -49,15 +51,25 @@ export default function App() {
   }, [events, selectedEventId]);
 
   useEffect(() => {
+    if (!eventsSaveRequestedRef.current) {
+      return;
+    }
+
+    eventsSaveRequestedRef.current = false;
     const result = saveEvents(userEvents);
     if (!result.ok) {
       setPersistenceWarning(result.reason);
     }
-  }, [userEvents]);
+  }, [eventsSaveRequestVersion, userEvents]);
 
   useEffect(() => {
     saveViewMode(viewMode);
   }, [viewMode]);
+
+  function requestEventsSave() {
+    eventsSaveRequestedRef.current = true;
+    setEventsSaveRequestVersion((version) => version + 1);
+  }
 
   function handleSubmitEvent(input: EventInput): boolean {
     const result = createUserEvent(input);
@@ -86,6 +98,7 @@ export default function App() {
       setEditingEventId(null);
       setFormError("");
       setToolMessage({ tone: "success", text: `${result.value.title} 사건을 수정했습니다.` });
+      requestEventsSave();
       return true;
     }
 
@@ -93,6 +106,7 @@ export default function App() {
     setSelectedEventId(result.value.id);
     setFormError("");
     setToolMessage({ tone: "success", text: `${result.value.title} 사건을 연표에 추가했습니다.` });
+    requestEventsSave();
     return true;
   }
 
@@ -131,6 +145,7 @@ export default function App() {
     setEditingEventId(null);
     setSelectedEventId(nextSelectedEvent?.id ?? defaultEvents[0]?.id ?? "");
     setToolMessage({ tone: "success", text: "선택한 사건을 삭제했습니다." });
+    requestEventsSave();
   }
 
   function buildEditableInput(event?: UserTimelineEvent | null): EventInput {
@@ -180,6 +195,7 @@ export default function App() {
       setUserEvents(result.value);
       setSelectedEventId(result.value[0]?.id ?? defaultEvents[0]?.id ?? "");
       setToolMessage({ tone: "success", text: `${result.value.length}개의 사건을 가져왔습니다.` });
+      requestEventsSave();
     } catch {
       setToolMessage({ tone: "error", text: "JSON 파일을 읽을 수 없습니다. 파일을 다시 확인해 주세요." });
     }
@@ -216,6 +232,7 @@ export default function App() {
       setFormError("");
       setFormResetVersion((version) => version + 1);
       setToolMessage({ tone: "success", text: "초기화할 학생 추가 사건이 없습니다." });
+      requestEventsSave();
       return;
     }
 
@@ -232,6 +249,7 @@ export default function App() {
     setFormError("");
     setFormResetVersion((version) => version + 1);
     setToolMessage({ tone: "success", text: "학생이 추가한 사건을 초기화했습니다." });
+    requestEventsSave();
   }
 
   function handleSelectEvent(eventId: string) {

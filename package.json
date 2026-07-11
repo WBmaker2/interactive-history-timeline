@@ -9,8 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "NODE_OPTIONS='--no-warnings' node ./node_modules/vitest/vitest.mjs run --pool=forks",
-    "test:watch": "NODE_OPTIONS='--no-warnings' node ./node_modules/vitest/vitest.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "preview": "vite preview"
   },
   "dependencies": {

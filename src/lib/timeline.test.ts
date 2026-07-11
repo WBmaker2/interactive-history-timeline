@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createUserEvent, parseImportedEvents, sortEvents, validateEventInput } from "./timeline";
-import type { TimelineEvent } from "../types";
+import {
+  createUserEvent,
+  IMPORT_LIMITS,
+  parseImportedEvents,
+  sortEvents,
+  validateEventInput
+} from "./timeline";
+import type { EventInput, TimelineEvent } from "../types";
 
 describe("sortEvents", () => {
   it("sorts events by year and then title", () => {
@@ -26,6 +32,16 @@ describe("sortEvents", () => {
 });
 
 describe("validateEventInput", () => {
+  const validInput: EventInput = {
+    year: "1450",
+    title: "측우기 정리",
+    description: "과학 문화의 흐름을 살펴봅니다.",
+    imageUrl: "",
+    groupName: "3조",
+    category: "과학",
+    groupColor: "blue"
+  };
+
   it("requires year, title, and description", () => {
     const result = validateEventInput({ year: "", title: "", description: "", imageUrl: "" });
 
@@ -87,6 +103,16 @@ describe("validateEventInput", () => {
       expect(result.value.groupColor).toBe("violet");
       expect(result.value.groupName).toBe("2조");
     }
+  });
+
+  it.each([
+    ["title", "가".repeat(IMPORT_LIMITS.title + 1)],
+    ["description", "가".repeat(IMPORT_LIMITS.description + 1)],
+    ["groupName", "가".repeat(IMPORT_LIMITS.groupName + 1)],
+    ["category", "가".repeat(IMPORT_LIMITS.category + 1)],
+    ["imageUrl", `https://example.com/${"a".repeat(IMPORT_LIMITS.imageSource)}`]
+  ] as const)("rejects direct input whose %s exceeds its import limit", (field, value) => {
+    expect(validateEventInput({ ...validInput, [field]: value }).ok).toBe(false);
   });
 });
 

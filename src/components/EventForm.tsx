@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { IMPORT_LIMITS } from "../lib/timeline";
 import type { EventInput } from "../types";
 
 const blankInput: EventInput = {
@@ -103,6 +104,7 @@ export function EventForm({
           name="title"
           type="text"
           autoComplete="off"
+          maxLength={IMPORT_LIMITS.title}
           placeholder="예: 측우기 정리…"
           value={input.title}
           onChange={(event) => updateField("title", event.target.value)}
@@ -115,6 +117,7 @@ export function EventForm({
           id={descriptionId}
           name="description"
           autoComplete="off"
+          maxLength={IMPORT_LIMITS.description}
           placeholder="사건의 뜻과 흐름을 짧게 적어 보세요…"
           value={input.description}
           onChange={(event) => updateField("description", event.target.value)}
@@ -129,6 +132,7 @@ export function EventForm({
           type="url"
           inputMode="url"
           autoComplete="off"
+          maxLength={IMPORT_LIMITS.imageSource}
           placeholder="https://example.com/image.jpg…"
           value={input.imageUrl}
           onChange={(event) => updateField("imageUrl", event.target.value)}
@@ -142,6 +146,7 @@ export function EventForm({
           name="groupName"
           type="text"
           autoComplete="off"
+          maxLength={IMPORT_LIMITS.groupName}
           placeholder="예: 1조"
           value={toInputField(input.groupName)}
           onChange={(event) => updateField("groupName", event.target.value)}
@@ -155,6 +160,7 @@ export function EventForm({
           name="category"
           type="text"
           autoComplete="off"
+          maxLength={IMPORT_LIMITS.category}
           placeholder="예: 정치, 문화, 전쟁"
           value={toInputField(input.category)}
           onChange={(event) => updateField("category", event.target.value)}

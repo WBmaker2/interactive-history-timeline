@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultEvents } from "../data/defaultEvents";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./storage";
 import type { UserTimelineEvent } from "../types";
 
@@ -62,6 +63,24 @@ const sampleEvents: UserTimelineEvent[] = [
   }
 ];
 
+function unsafeStoredEvents(): UserTimelineEvent[] {
+  return [
+    { ...sampleEvents[0], id: "joseon-founded", year: 1450, title: "기본 ID 충돌" },
+    { ...sampleEvents[0], id: "same", year: 1451, title: "중복 A" },
+    { ...sampleEvents[0], id: "same", year: 1452, title: "중복 B" },
+    { ...sampleEvents[0], id: " ", year: 1453, title: "빈 ID" }
+  ];
+}
+
+function expectSafeLoadedIds(events: UserTimelineEvent[]) {
+  const ids = events.map((event) => event.id);
+  const defaultIds = new Set(defaultEvents.map((event) => event.id));
+
+  expect(new Set(ids).size).toBe(events.length);
+  expect(ids.every((id) => id.trim().length > 0)).toBe(true);
+  expect(ids.every((id) => !defaultIds.has(id))).toBe(true);
+}
+
 describe("storage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -85,6 +104,12 @@ describe("storage", () => {
     expect(loadSavedState().loadWarning).toBeUndefined();
   });
 
+  it("normalizes unsafe ids while loading legacy event arrays", () => {
+    localStorage.setItem("historyTimeline:userEvents", JSON.stringify(unsafeStoredEvents()));
+
+    expectSafeLoadedIds(loadSavedState().events);
+  });
+
   it("writes and reads a version 2 event envelope", () => {
     expect(saveEvents(sampleEvents)).toEqual({ ok: true });
     expect(JSON.parse(localStorage.getItem("historyTimeline:userEvents") ?? "")).toEqual({
@@ -92,6 +117,15 @@ describe("storage", () => {
       events: sampleEvents
     });
     expect(loadSavedState().events).toEqual(sampleEvents);
+  });
+
+  it("normalizes unsafe ids while loading version 2 envelopes", () => {
+    localStorage.setItem(
+      "historyTimeline:userEvents",
+      JSON.stringify({ version: 2, events: unsafeStoredEvents() })
+    );
+
+    expectSafeLoadedIds(loadSavedState().events);
   });
 
   it("saves and loads view mode", () => {
@@ -108,7 +142,7 @@ describe("storage", () => {
   });
 
   it("returns a failed result when browser storage rejects a write", () => {
-    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("quota", "QuotaExceededError");
     });
 

@@ -39,6 +39,18 @@ export function sortEvents<T extends TimelineEvent>(events: T[]): T[] {
   });
 }
 
+export function normalizeTimelineEventIds<T extends TimelineEvent>(
+  events: readonly T[],
+  reservedIds: ReadonlySet<string> = new Set()
+): T[] {
+  const usedIds = new Set(reservedIds);
+
+  return events.map((event) => {
+    const id = normalizeEventId(event.id, usedIds);
+    return id === event.id ? event : { ...event, id };
+  });
+}
+
 export function validateEventInput(input: EventInput): Result<ValidatedEventInput> {
   const title = input.title.trim();
   const description = input.description.trim();
@@ -62,6 +74,11 @@ export function validateEventInput(input: EventInput): Result<ValidatedEventInpu
 
   if (!description) {
     return { ok: false, message: "사건 설명을 입력해 주세요." };
+  }
+
+  const limitResult = validateFieldLengths({ title, description, groupName, category, imageUrl });
+  if (!limitResult.ok) {
+    return limitResult;
   }
 
   if (imageUrl && !isHttpUrl(imageUrl)) {
@@ -167,11 +184,6 @@ function normalizeImportedEvent(event: unknown, usedIds: Set<string>): Result<Us
   const groupName = typeof event.groupName === "string" ? event.groupName.trim() : "";
   const groupColor = normalizeGroupColor(event.groupColor);
 
-  const limitResult = validateImportedFieldLengths({ title, description, groupName, category, imageUrl });
-  if (!limitResult.ok) {
-    return limitResult;
-  }
-
   const validation = validateEventInput({
     year: String(year),
     title,
@@ -189,7 +201,7 @@ function normalizeImportedEvent(event: unknown, usedIds: Set<string>): Result<Us
   return {
     ok: true,
     value: {
-      id: normalizeImportedId(event.id, usedIds),
+      id: normalizeEventId(event.id, usedIds),
       ...validation.value,
       ...(category ? { category } : {}),
       ...(groupName ? { groupName } : {}),
@@ -199,7 +211,7 @@ function normalizeImportedEvent(event: unknown, usedIds: Set<string>): Result<Us
   };
 }
 
-function validateImportedFieldLengths(fields: {
+function validateFieldLengths(fields: {
   title: string;
   description: string;
   groupName: string;
@@ -223,7 +235,7 @@ function validateImportedFieldLengths(fields: {
   return { ok: true, value: undefined };
 }
 
-function normalizeImportedId(value: unknown, usedIds: Set<string>): string {
+function normalizeEventId(value: unknown, usedIds: Set<string>): string {
   const candidate = typeof value === "string" ? value.trim() : "";
   if (candidate && !usedIds.has(candidate)) {
     usedIds.add(candidate);

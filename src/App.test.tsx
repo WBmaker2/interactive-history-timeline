@@ -1,9 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { getStarterLessonPacks } from "./lib/lessonPack";
+import { IMPORT_LIMITS } from "./lib/timeline";
 
 const TEACHER_GUIDE_URL =
   "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
@@ -96,6 +97,19 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
+  it("uses import-compatible maximum lengths on event fields", () => {
+    render(<App />);
+
+    expect(screen.getByLabelText("사건 이름")).toHaveAttribute("maxLength", String(IMPORT_LIMITS.title));
+    expect(screen.getByLabelText("설명")).toHaveAttribute("maxLength", String(IMPORT_LIMITS.description));
+    expect(screen.getByLabelText("그룹 이름")).toHaveAttribute("maxLength", String(IMPORT_LIMITS.groupName));
+    expect(screen.getByLabelText("카테고리")).toHaveAttribute("maxLength", String(IMPORT_LIMITS.category));
+    expect(screen.getByLabelText("이미지 URL 선택")).toHaveAttribute(
+      "maxLength",
+      String(IMPORT_LIMITS.imageSource)
+    );
+  });
+
   it("shows a persistent export backup alert when saved events are corrupt", () => {
     localStorage.setItem("historyTimeline:userEvents", "{bad");
 
@@ -105,9 +119,31 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "JSON 내보내기" })).toBeInTheDocument();
   });
 
+  it("preserves corrupt saved events until an explicit event change", async () => {
+    const user = userEvent.setup();
+    const corruptPayload = "{corrupt-events";
+    localStorage.setItem("historyTimeline:userEvents", corruptPayload);
+
+    render(<App />);
+
+    expect(localStorage.getItem("historyTimeline:userEvents")).toBe(corruptPayload);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "복구 후 사건");
+    await user.type(screen.getByLabelText("설명"), "명시적 변경 뒤 저장되는 사건입니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    await waitFor(() => {
+      expect(JSON.parse(localStorage.getItem("historyTimeline:userEvents") ?? "")).toMatchObject({
+        version: 2,
+        events: [{ title: "복구 후 사건" }]
+      });
+    });
+  });
+
   it("keeps the save warning visible after a normal add success message", async () => {
     const user = userEvent.setup();
-    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("quota", "QuotaExceededError");
     });
     render(<App />);
