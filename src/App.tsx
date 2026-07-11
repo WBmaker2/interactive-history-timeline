@@ -139,6 +139,7 @@ export default function App() {
 
     setUserEvents((current) => sortEvents([...current, result.value]));
     setSelectedEventId(result.value.id);
+    setTimelineFilters(EMPTY_TIMELINE_FILTERS);
     setActiveWorkspaceTab("timeline");
     setFocusTarget("timeline");
     setFormError("");
@@ -233,6 +234,7 @@ export default function App() {
       setFormResetVersion((version) => version + 1);
       setUserEvents(result.value);
       setSelectedEventId(result.value[0]?.id ?? defaultEvents[0]?.id ?? "");
+      setTimelineFilters(EMPTY_TIMELINE_FILTERS);
       setActiveWorkspaceTab("timeline");
       setFocusTarget("timeline");
       setToolMessage({ tone: "success", text: `${result.value.length}개의 사건을 가져왔습니다.` });
@@ -270,6 +272,7 @@ export default function App() {
     setEditingEventId(null);
     setFormResetVersion((version) => version + 1);
     setSelectedEventId(nextUserEvents[0]?.id ?? defaultEvents[0]?.id ?? "");
+    setTimelineFilters(EMPTY_TIMELINE_FILTERS);
     setActiveWorkspaceTab("timeline");
     setFocusTarget("timeline");
     setToolMessage({ tone: "success", text: "예시 수업팩을 연표에 적용했습니다." });

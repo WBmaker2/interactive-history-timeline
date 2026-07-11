@@ -136,6 +136,82 @@ describe("App", () => {
     });
   });
 
+  it("clears active filters before focusing a newly added event in the mobile timeline", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const categoryFilter = screen.getByRole("combobox", { name: "연표 카테고리" });
+    await user.selectOptions(categoryFilter, "전쟁");
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "필터 밖 새 사건");
+    await user.type(screen.getByLabelText("설명"), "활성 필터를 초기화하고 보여야 합니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    const targetCard = screen.getByRole("button", { name: /필터 밖 새 사건/ });
+    expect(categoryFilter).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "필터 초기화" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(targetCard).toHaveFocus();
+    });
+  });
+
+  it("clears active filters before focusing an imported event in the mobile timeline", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const searchFilter = screen.getByLabelText("사건 검색");
+    await user.type(searchFilter, "임진왜란");
+    const file = new File(
+      [
+        JSON.stringify({
+          app: "interactive-history-timeline",
+          version: 2,
+          events: [
+            {
+              id: "imported-filter-focus",
+              year: 1500,
+              title: "필터 밖 가져온 사건",
+              description: "가져온 뒤 필터를 초기화하고 보여야 합니다.",
+              source: "user"
+            }
+          ]
+        })
+      ],
+      "filtered-import.json",
+      { type: "application/json" }
+    );
+
+    await user.upload(getImportFileInput(), file);
+
+    const targetCard = await screen.findByRole("button", { name: /필터 밖 가져온 사건/ });
+    expect(searchFilter).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "필터 초기화" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(targetCard).toHaveFocus();
+    });
+  });
+
+  it("clears active filters before focusing a directly applied starter event", async () => {
+    const user = userEvent.setup();
+    const targetEvent = getStarterLessonPacks()[0].events[0];
+    render(<App />);
+
+    const searchFilter = screen.getByLabelText("사건 검색");
+    await user.type(searchFilter, "임진왜란");
+    await user.click(screen.getByText("교사 도구"));
+    await user.click(screen.getByRole("button", { name: "예시 수업팩 적용" }));
+
+    const targetCard = screen.getByRole("button", { name: new RegExp(targetEvent.title) });
+    expect(searchFilter).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "필터 초기화" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(targetCard).toHaveFocus();
+    });
+  });
+
   it("moves the mobile workspace to detail when a timeline event is selected", async () => {
     const user = userEvent.setup();
     render(<App />);

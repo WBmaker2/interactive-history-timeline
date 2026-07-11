@@ -71,6 +71,21 @@ describe("filterTimelineEvents", () => {
 });
 
 describe("buildTimelineItems", () => {
+  it.each([
+    ["0-year gap", 1400, 1400, 0, 24],
+    ["2-year gap", 1400, 1402, 2, 35],
+    ["146-year gap", 1446, 1592, 146, 163],
+    ["183-year gap at the cap", 1400, 1583, 183, 180]
+  ])("calculates the exact visual gap for a %s", (_, previousYear, year, expectedYears, expectedPixels) => {
+    const items = buildTimelineItems([
+      { ...events[0], id: "previous", year: previousYear },
+      { ...events[1], id: "current", year }
+    ]);
+
+    expect(items[0]).toMatchObject({ yearsFromPrevious: null, visualGapPx: 0 });
+    expect(items[1]).toMatchObject({ yearsFromPrevious: expectedYears, visualGapPx: expectedPixels });
+  });
+
   it("uses a bounded larger visual gap for longer spans", () => {
     const items = buildTimelineItems([
       events[0],

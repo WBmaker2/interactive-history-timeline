@@ -688,15 +688,18 @@ h3 {
 }
 
 .timeline-list[data-view-mode="vertical"] {
+  --timeline-vertical-inset: 84px;
+  --timeline-vertical-rail: 48px;
+
   gap: 0;
-  padding-left: 30px;
+  padding-left: var(--timeline-vertical-inset);
 }
 
 .timeline-list[data-view-mode="vertical"]::before {
   position: absolute;
   top: 8px;
   bottom: 8px;
-  left: 11px;
+  left: var(--timeline-vertical-rail);
   width: 5px;
   border-radius: 999px;
   background: linear-gradient(180deg, #0f766e, #bf7d00, #b91c1c);
@@ -742,7 +745,7 @@ h3 {
 
 .timeline-list[data-view-mode="vertical"] .timeline-gap-label {
   top: calc(var(--timeline-gap) / -2 - 11px);
-  left: -76px;
+  right: calc(100% + 12px);
 }
 
 .timeline-item::before {
@@ -764,7 +767,7 @@ h3 {
 
 .timeline-list[data-view-mode="vertical"] .timeline-item::before {
   top: 18px;
-  left: -28px;
+  left: calc(var(--timeline-vertical-rail) - var(--timeline-vertical-inset) - 7px);
 }
 
 .timeline-card {
