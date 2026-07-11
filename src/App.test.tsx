@@ -103,17 +103,17 @@ describe("App", () => {
     expect(guideLink).toHaveAttribute("rel", "noreferrer");
   });
 
-  it("explains current local-device data scope and collaboration roadmap for teachers", () => {
+  it("shows Korean teacher-room controls and accurately labels the same-browser demo transport", async () => {
+    const user = userEvent.setup();
     render(<App />);
 
-    expect(
-      screen.getByText(
-        /현재 버전은 연표 데이터가 이 기기의 브라우저\(localStorage\)에만 저장됩니다\./i
-      )
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/교사방 생성 후 조인 코드로 실시간 공동 연표 협업을 제공할 예정입니다\./i)
-    ).toBeInTheDocument();
+    await user.click(screen.getByText("교사 도구"));
+
+    expect(screen.getByRole("heading", { name: "협업 연표" })).toBeInTheDocument();
+    expect(screen.getByText("이 브라우저에서 시연")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "방 만들기" })).toBeInTheDocument();
+    expect(screen.getByLabelText("참여 코드")).toHaveAttribute("maxLength", "6");
+    expect(screen.getByRole("button", { name: "참여" })).toBeInTheDocument();
   });
 
   it("uses import-compatible maximum lengths on event fields", () => {

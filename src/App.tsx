@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClassSummary } from "./components/ClassSummary";
+import { CollaborationPanel } from "./components/CollaborationPanel";
 import { EventDetailPanel } from "./components/EventDetailPanel";
 import { EventForm } from "./components/EventForm";
 import { MobileWorkspaceNav, type MobileWorkspaceTab } from "./components/MobileWorkspaceNav";
@@ -11,6 +12,7 @@ import { buildStarterLessonPayload, getStarterLessonPacks } from "./lib/lessonPa
 import { createUserEvent, parseImportedEvents, sortEvents } from "./lib/timeline";
 import { filterTimelineEvents, type TimelineFilters } from "./lib/timelineView";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
+import { useCollaboration } from "./collaboration/useCollaboration";
 import type { EventInput, ExportPayload, UserTimelineEvent, ViewMode } from "./types";
 
 type ToolMessage = {
@@ -44,6 +46,11 @@ export default function App() {
   const yearInputRef = useRef<HTMLInputElement | null>(null);
   const timelinePanelRef = useRef<HTMLDivElement | null>(null);
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
+  const collaboration = useCollaboration({
+    userEvents,
+    setUserEvents,
+    onPersistenceRequest: requestEventsSave
+  });
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
   const filteredTimelineEvents = useMemo(
@@ -348,6 +355,7 @@ export default function App() {
           onExport={handleExport}
           onImportFile={handleImportFile}
           onReset={handleReset}
+          collaborationPanel={<CollaborationPanel {...collaboration} />}
         />
         <MobileWorkspaceNav activeTab={activeWorkspaceTab} onTabChange={setActiveWorkspaceTab} />
       </header>

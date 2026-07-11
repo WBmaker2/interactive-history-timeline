@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    pool: "vmThreads"
+    pool: "vmThreads",
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx"]
   }
 });

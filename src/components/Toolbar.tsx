@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import type { ViewMode } from "../types";
 
 const TEACHER_GUIDE_URL =
@@ -15,6 +15,7 @@ type ToolbarProps = {
   onImportFile: (file: File) => void;
   onReset: () => void;
   onStarterPackChange: (packId: string) => void;
+  collaborationPanel?: ReactNode;
 };
 
 export function Toolbar({
@@ -27,7 +28,8 @@ export function Toolbar({
   onExport,
   onImportFile,
   onReset,
-  onStarterPackChange
+  onStarterPackChange,
+  collaborationPanel
 }: ToolbarProps) {
   const importInputId = useId();
   const starterPackSelectId = useId();
@@ -68,9 +70,7 @@ export function Toolbar({
           <a className="teacher-guide-link" href={TEACHER_GUIDE_URL} target="_blank" rel="noreferrer" aria-label="교사용 수업 가이드 바로가기">
             교사용 수업 가이드
           </a>
-          <p className="collaboration-roadmap-note">
-            현재 버전은 연표 데이터가 이 기기의 브라우저(localStorage)에만 저장됩니다. 다음 단계에서는 교사방 생성 후 조인 코드로 실시간 공동 연표 협업을 제공할 예정입니다.
-          </p>
+          {collaborationPanel}
           <div className="toolbar-actions">
             <input
               id={importInputId}
