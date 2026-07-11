@@ -32,12 +32,14 @@ export type EventInput = {
 
 export type ImportPayload = {
   app?: string;
+  version?: number;
   exportedAt?: string;
   events?: unknown;
 };
 
 export type ExportPayload = {
   app: "interactive-history-timeline";
+  version: 2;
   exportedAt: string;
   events: UserTimelineEvent[];
 };

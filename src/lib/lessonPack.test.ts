@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultEvents } from "../data/defaultEvents";
 import { buildStarterLessonPayload, getStarterLessonPacks } from "./lessonPack";
 import { sortEvents } from "./timeline";
 
@@ -58,5 +59,17 @@ describe("buildStarterLessonPayload", () => {
     const fallbackSorted = sortEvents([...packs[0].events]);
 
     expect(payload.events).toEqual(fallbackSorted);
+  });
+
+  it("contains only supplemental student samples with no default event ids", () => {
+    const packs = getStarterLessonPacks();
+    const defaultIds = new Set(defaultEvents.map((event) => event.id));
+
+    expect(Object.fromEntries(packs.map((pack) => [pack.id, pack.events.map((event) => event.id).sort()]))).toEqual({
+      "joseon-foundation": ["sample-cheugugi", "sample-hangul-study", "sample-jiphyeonjeon"],
+      "culture-science": ["sample-cheugugi", "sample-hangul-study", "sample-jiphyeonjeon"],
+      "war-diplomacy": ["sample-myeongnyang"]
+    });
+    expect(packs.every((pack) => pack.events.every((event) => !defaultIds.has(event.id)))).toBe(true);
   });
 });

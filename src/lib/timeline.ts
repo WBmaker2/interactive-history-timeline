@@ -2,6 +2,18 @@ import type { EventInput, GroupColor, Result, TimelineEvent, UserTimelineEvent }
 
 const ALLOWED_GROUP_COLORS: GroupColor[] = ["blue", "green", "amber", "rose", "violet", "slate"];
 
+export const EXPORT_SCHEMA_VERSION = 2;
+
+export const IMPORT_LIMITS = {
+  maxBytes: 1_000_000,
+  maxEvents: 200,
+  title: 80,
+  description: 1_000,
+  groupName: 30,
+  category: 30,
+  imageSource: 300_000
+} as const;
+
 type ValidatedEventInput = {
   year: number;
   title: string;
@@ -87,7 +99,14 @@ export function createUserEvent(input: EventInput): Result<UserTimelineEvent> {
   };
 }
 
-export function parseImportedEvents(text: string): Result<UserTimelineEvent[]> {
+export function parseImportedEvents(
+  text: string,
+  reservedIds: ReadonlySet<string> = new Set()
+): Result<UserTimelineEvent[]> {
+  if (new TextEncoder().encode(text).byteLength > IMPORT_LIMITS.maxBytes) {
+    return { ok: false, message: "가져올 JSON 파일이 너무 큽니다." };
+  }
+
   let parsed: unknown;
 
   try {
@@ -96,20 +115,35 @@ export function parseImportedEvents(text: string): Result<UserTimelineEvent[]> {
     return { ok: false, message: "JSON 파일을 읽을 수 없습니다. 파일 형식을 확인해 주세요." };
   }
 
+  if (isRecord(parsed) && !Array.isArray(parsed)) {
+    if ("app" in parsed && parsed.app !== "interactive-history-timeline") {
+      return { ok: false, message: "이 앱에서 만든 JSON 파일만 가져올 수 있습니다." };
+    }
+
+    if ("version" in parsed && parsed.version !== 1 && parsed.version !== EXPORT_SCHEMA_VERSION) {
+      return { ok: false, message: "지원하지 않는 JSON 파일 버전입니다." };
+    }
+  }
+
   const maybeEvents = Array.isArray(parsed)
     ? parsed
-    : isRecord(parsed) && Array.isArray((parsed as { events?: unknown }).events)
-      ? (parsed as { events: unknown[] }).events
+    : isRecord(parsed) && Array.isArray(parsed.events)
+      ? parsed.events
       : null;
 
   if (!maybeEvents) {
     return { ok: false, message: "가져올 사건 목록을 찾지 못했습니다." };
   }
 
+  if (maybeEvents.length > IMPORT_LIMITS.maxEvents) {
+    return { ok: false, message: `한 번에 ${IMPORT_LIMITS.maxEvents}개 이하의 사건만 가져올 수 있습니다.` };
+  }
+
   const events: UserTimelineEvent[] = [];
+  const usedIds = new Set(reservedIds);
 
   for (const event of maybeEvents) {
-    const normalized = normalizeImportedEvent(event);
+    const normalized = normalizeImportedEvent(event, usedIds);
     if (!normalized.ok) {
       return normalized;
     }
@@ -120,7 +154,7 @@ export function parseImportedEvents(text: string): Result<UserTimelineEvent[]> {
   return { ok: true, value: sortEvents(events) };
 }
 
-function normalizeImportedEvent(event: unknown): Result<UserTimelineEvent> {
+function normalizeImportedEvent(event: unknown, usedIds: Set<string>): Result<UserTimelineEvent> {
   if (!isRecord(event)) {
     return { ok: false, message: "사건 데이터 형식이 올바르지 않습니다." };
   }
@@ -132,6 +166,11 @@ function normalizeImportedEvent(event: unknown): Result<UserTimelineEvent> {
   const category = typeof event.category === "string" ? event.category.trim() : "";
   const groupName = typeof event.groupName === "string" ? event.groupName.trim() : "";
   const groupColor = normalizeGroupColor(event.groupColor);
+
+  const limitResult = validateImportedFieldLengths({ title, description, groupName, category, imageUrl });
+  if (!limitResult.ok) {
+    return limitResult;
+  }
 
   const validation = validateEventInput({
     year: String(year),
@@ -150,7 +189,7 @@ function normalizeImportedEvent(event: unknown): Result<UserTimelineEvent> {
   return {
     ok: true,
     value: {
-      id: typeof event.id === "string" && event.id.trim() ? event.id.trim() : createId(),
+      id: normalizeImportedId(event.id, usedIds),
       ...validation.value,
       ...(category ? { category } : {}),
       ...(groupName ? { groupName } : {}),
@@ -158,6 +197,46 @@ function normalizeImportedEvent(event: unknown): Result<UserTimelineEvent> {
       source: "user"
     }
   };
+}
+
+function validateImportedFieldLengths(fields: {
+  title: string;
+  description: string;
+  groupName: string;
+  category: string;
+  imageUrl: string;
+}): Result<undefined> {
+  const limits = [
+    [fields.title, IMPORT_LIMITS.title, "사건 이름"],
+    [fields.description, IMPORT_LIMITS.description, "사건 설명"],
+    [fields.groupName, IMPORT_LIMITS.groupName, "그룹 이름"],
+    [fields.category, IMPORT_LIMITS.category, "카테고리"],
+    [fields.imageUrl, IMPORT_LIMITS.imageSource, "이미지 주소"]
+  ] as const;
+
+  for (const [value, limit, label] of limits) {
+    if (value.length > limit) {
+      return { ok: false, message: `${label}은(는) ${limit}자 이하로 입력해 주세요.` };
+    }
+  }
+
+  return { ok: true, value: undefined };
+}
+
+function normalizeImportedId(value: unknown, usedIds: Set<string>): string {
+  const candidate = typeof value === "string" ? value.trim() : "";
+  if (candidate && !usedIds.has(candidate)) {
+    usedIds.add(candidate);
+    return candidate;
+  }
+
+  let id = createId();
+  while (usedIds.has(id)) {
+    id = createId();
+  }
+
+  usedIds.add(id);
+  return id;
 }
 
 function isHttpUrl(value: string): boolean {

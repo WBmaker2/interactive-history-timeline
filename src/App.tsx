@@ -17,6 +17,7 @@ type ToolMessage = {
 
 const TEACHER_GUIDE_URL =
   "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
+const DEFAULT_EVENT_IDS = new Set(defaultEvents.map((event) => event.id));
 
 export default function App() {
   const starterPacks = useMemo(() => getStarterLessonPacks(), []);
@@ -29,6 +30,9 @@ export default function App() {
   const [selectedEventId, setSelectedEventId] = useState<string>(defaultEvents[0]?.id ?? "");
   const [formError, setFormError] = useState("");
   const [toolMessage, setToolMessage] = useState<ToolMessage | null>(null);
+  const [persistenceWarning, setPersistenceWarning] = useState<"corrupt-events" | "write-failed" | null>(
+    initialSavedState.loadWarning ?? null
+  );
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [formResetVersion, setFormResetVersion] = useState(0);
 
@@ -45,7 +49,10 @@ export default function App() {
   }, [events, selectedEventId]);
 
   useEffect(() => {
-    saveEvents(userEvents);
+    const result = saveEvents(userEvents);
+    if (!result.ok) {
+      setPersistenceWarning(result.reason);
+    }
   }, [userEvents]);
 
   useEffect(() => {
@@ -153,7 +160,7 @@ export default function App() {
   async function handleImportFile(file: File) {
     try {
       const text = await file.text();
-      const result = parseImportedEvents(text);
+      const result = parseImportedEvents(text, DEFAULT_EVENT_IDS);
 
       if (!result.ok) {
         setToolMessage({ tone: "error", text: result.message });
@@ -270,6 +277,14 @@ export default function App() {
       </header>
 
       <ClassSummary events={events} selectedEvent={selectedEvent} userEventCount={userEvents.length} />
+
+      {persistenceWarning ? (
+        <p className="tool-message error" role="alert">
+          {persistenceWarning === "corrupt-events"
+            ? "저장된 학생 추가 사건을 읽지 못했습니다. 현재 연표는 JSON 내보내기로 백업해 주세요."
+            : "브라우저에 학생 추가 사건을 저장하지 못했습니다. 현재 연표는 JSON 내보내기로 백업해 주세요."}
+        </p>
+      ) : null}
 
       {toolMessage ? (
         <p className={`tool-message ${toolMessage.tone}`} role={toolMessage.tone === "error" ? "alert" : "status"}>

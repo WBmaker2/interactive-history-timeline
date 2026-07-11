@@ -1,27 +1,45 @@
 import type { ExportPayload, UserTimelineEvent, ViewMode } from "../types";
 import { isGroupColor } from "./timeline";
-import { sortEvents } from "./timeline";
+import { EXPORT_SCHEMA_VERSION, sortEvents } from "./timeline";
 
 export const USER_EVENTS_STORAGE_KEY = "historyTimeline:userEvents";
 export const VIEW_MODE_STORAGE_KEY = "historyTimeline:viewMode";
 
+export type SaveResult =
+  | { ok: true }
+  | { ok: false; reason: "write-failed" };
+
+type SavedEventsEnvelope = {
+  version: 2;
+  events: UserTimelineEvent[];
+};
+
 type SavedState = {
   events: UserTimelineEvent[];
   viewMode: ViewMode;
+  loadWarning?: "corrupt-events";
 };
 
 export function loadSavedState(): SavedState {
+  const savedEvents = loadEvents();
+
   return {
-    events: loadEvents(),
-    viewMode: loadViewMode()
+    events: savedEvents.events,
+    viewMode: loadViewMode(),
+    ...(savedEvents.loadWarning ? { loadWarning: savedEvents.loadWarning } : {})
   };
 }
 
-export function saveEvents(events: UserTimelineEvent[]): void {
+export function saveEvents(events: UserTimelineEvent[]): SaveResult {
   try {
-    localStorage.setItem(USER_EVENTS_STORAGE_KEY, JSON.stringify(sortEvents(events)));
+    const envelope: SavedEventsEnvelope = {
+      version: EXPORT_SCHEMA_VERSION,
+      events: sortEvents(events)
+    };
+    localStorage.setItem(USER_EVENTS_STORAGE_KEY, JSON.stringify(envelope));
+    return { ok: true };
   } catch {
-    // Storage can fail in privacy modes. The app should keep working in memory.
+    return { ok: false, reason: "write-failed" };
   }
 }
 
@@ -36,26 +54,28 @@ export function saveViewMode(viewMode: ViewMode): void {
 export function buildExportPayload(events: UserTimelineEvent[]): ExportPayload {
   return {
     app: "interactive-history-timeline",
+    version: EXPORT_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     events: sortEvents(events)
   };
 }
 
-function loadEvents(): UserTimelineEvent[] {
+function loadEvents(): Pick<SavedState, "events" | "loadWarning"> {
   try {
     const raw = localStorage.getItem(USER_EVENTS_STORAGE_KEY);
     if (!raw) {
-      return [];
+      return { events: [] };
     }
 
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
+    const events = Array.isArray(parsed) ? parsed : isSavedEventsEnvelope(parsed) ? parsed.events : null;
+    if (!events || !events.every(isUserTimelineEvent)) {
+      return { events: [], loadWarning: "corrupt-events" };
     }
 
-    return sortEvents(parsed.filter(isUserTimelineEvent));
+    return { events: sortEvents(events) };
   } catch {
-    return [];
+    return { events: [], loadWarning: "corrupt-events" };
   }
 }
 
@@ -86,4 +106,13 @@ function isUserTimelineEvent(value: unknown): value is UserTimelineEvent {
     (event.imageUrl === undefined || typeof event.imageUrl === "string") &&
     (event.category === undefined || typeof event.category === "string")
   );
+}
+
+function isSavedEventsEnvelope(value: unknown): value is SavedEventsEnvelope {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const envelope = value as Record<string, unknown>;
+  return envelope.version === EXPORT_SCHEMA_VERSION && Array.isArray(envelope.events);
 }

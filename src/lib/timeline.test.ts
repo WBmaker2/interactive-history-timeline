@@ -161,4 +161,91 @@ describe("parseImportedEvents", () => {
       });
     }
   });
+
+  it("regenerates reserved and repeated imported ids", () => {
+    const reserved = new Set(["joseon-founded"]);
+    const result = parseImportedEvents(
+      JSON.stringify({
+        app: "interactive-history-timeline",
+        version: 2,
+        events: [
+          { id: "joseon-founded", year: 1450, title: "A", description: "설명", source: "user" },
+          { id: "same", year: 1451, title: "B", description: "설명", source: "user" },
+          { id: "same", year: 1452, title: "C", description: "설명", source: "user" }
+        ]
+      }),
+      reserved
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(new Set(result.value.map((event) => event.id)).size).toBe(3);
+      expect(result.value.some((event) => event.id === "joseon-founded")).toBe(false);
+    }
+  });
+
+  it("rejects payloads from another app", () => {
+    expect(
+      parseImportedEvents(
+        JSON.stringify({
+          app: "another-timeline",
+          events: [{ year: 1450, title: "사건", description: "설명" }]
+        })
+      ).ok
+    ).toBe(false);
+  });
+
+  it("rejects unsupported export versions", () => {
+    expect(
+      parseImportedEvents(
+        JSON.stringify({
+          app: "interactive-history-timeline",
+          version: 3,
+          events: [{ year: 1450, title: "사건", description: "설명" }]
+        })
+      ).ok
+    ).toBe(false);
+  });
+
+  it("rejects payloads larger than one megabyte", () => {
+    const payload = JSON.stringify({
+      events: [{ year: 1450, title: "사건", description: "설명", category: "x".repeat(1_000_000) }]
+    });
+
+    expect(parseImportedEvents(payload).ok).toBe(false);
+  });
+
+  it("rejects imports with more than 200 events", () => {
+    const events = Array.from({ length: 201 }, (_, index) => ({
+      id: `event-${index}`,
+      year: 1450,
+      title: "사건",
+      description: "설명"
+    }));
+
+    expect(parseImportedEvents(JSON.stringify({ events })).ok).toBe(false);
+  });
+
+  it.each([
+    ["title", "사건 이름", "가".repeat(81)],
+    ["description", "사건 설명", "가".repeat(1_001)],
+    ["groupName", "그룹 이름", "가".repeat(31)],
+    ["category", "카테고리", "가".repeat(31)],
+    ["imageUrl", "이미지 주소", `https://example.com/${"a".repeat(300_000)}`]
+  ])("rejects imports whose %s exceeds the %s limit", (field, _label, value) => {
+    const result = parseImportedEvents(
+      JSON.stringify({
+        events: [
+          {
+            year: 1450,
+            title: "사건",
+            description: "설명",
+            [field]: value
+          }
+        ]
+      })
+    );
+
+    expect(result.ok).toBe(false);
+  });
 });

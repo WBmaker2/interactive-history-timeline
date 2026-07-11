@@ -9,6 +9,17 @@ const TEACHER_GUIDE_URL =
   "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
 
 function ensureLocalStorage(): Storage {
+  if (typeof window !== "undefined") {
+    Object.defineProperty(globalThis, "Storage", {
+      value: window.Storage,
+      configurable: true
+    });
+    Object.defineProperty(globalThis, "localStorage", {
+      value: window.localStorage,
+      configurable: true
+    });
+  }
+
   const existing = globalThis.localStorage;
 
   if (typeof existing === "undefined" || typeof existing.clear !== "function") {
@@ -83,6 +94,32 @@ describe("App", () => {
     expect(
       screen.getByText(/교사방 생성 후 조인 코드로 실시간 공동 연표 협업을 제공할 예정입니다\./i)
     ).toBeInTheDocument();
+  });
+
+  it("shows a persistent export backup alert when saved events are corrupt", () => {
+    localStorage.setItem("historyTimeline:userEvents", "{bad");
+
+    render(<App />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("저장된 학생 추가 사건을 읽지 못했습니다");
+    expect(screen.getByRole("button", { name: "JSON 내보내기" })).toBeInTheDocument();
+  });
+
+  it("keeps the save warning visible after a normal add success message", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    render(<App />);
+
+    await user.type(screen.getByLabelText("연도"), "1450");
+    await user.type(screen.getByLabelText("사건 이름"), "측우기 정리");
+    await user.type(screen.getByLabelText("설명"), "과학 문화의 흐름을 살펴봅니다.");
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("저장하지 못했습니다");
+    expect(screen.getByRole("status")).toHaveTextContent("측우기 정리 사건을 연표에 추가했습니다.");
+    expect(screen.getByRole("button", { name: "JSON 내보내기" })).toBeInTheDocument();
   });
 
   it("adds a student event and shows it on the timeline", async () => {
@@ -381,6 +418,34 @@ describe("App", () => {
 
     const summary = screen.getByRole("region", { name: "교사용 수업 요약" });
     expect(within(summary).getByText("학생 추가 2개")).toBeInTheDocument();
+  });
+
+  it("regenerates imported ids that are reserved by default events", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const file = new File(
+      [
+        JSON.stringify({
+          app: "interactive-history-timeline",
+          version: 2,
+          events: [
+            {
+              id: "joseon-founded",
+              year: 1450,
+              title: "학생 조사 사건",
+              description: "기본 사건 ID와 충돌하면 새 ID를 받아야 합니다."
+            }
+          ]
+        })
+      ],
+      "reserved-id.json",
+      { type: "application/json" }
+    );
+    await user.upload(getImportFileInput(), file);
+    await user.click(screen.getByRole("button", { name: /학생 조사 사건/ }));
+
+    expect(screen.getByRole("button", { name: "사건 수정" })).toBeInTheDocument();
   });
 
   it("downloads starter JSON for teacher demonstrations", async () => {
