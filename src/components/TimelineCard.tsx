@@ -3,16 +3,18 @@ import type { TimelineEvent } from "../types";
 type TimelineCardProps = {
   event: TimelineEvent;
   isSelected: boolean;
+  previousGapSummaryId?: string;
   onSelect: (eventId: string) => void;
 };
 
-export function TimelineCard({ event, isSelected, onSelect }: TimelineCardProps) {
+export function TimelineCard({ event, isSelected, previousGapSummaryId, onSelect }: TimelineCardProps) {
   return (
     <button
       type="button"
       className="timeline-card"
       data-selected={isSelected}
       aria-pressed={isSelected}
+      aria-describedby={previousGapSummaryId}
       onClick={() => onSelect(event.id)}
     >
       <span className="timeline-card-media" aria-hidden={!event.imageUrl}>

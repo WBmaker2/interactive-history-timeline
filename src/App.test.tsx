@@ -315,6 +315,45 @@ describe("App", () => {
     expect(within(timeline).getByRole("button", { name: /측우기 정리/ })).toBeInTheDocument();
   });
 
+  it("filters current timeline events and keeps the selected detail stable", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /훈민정음 반포/ }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "연표 카테고리" }), "전쟁");
+
+    const timeline = screen.getByRole("list", { name: "역사 연표" });
+    expect(within(timeline).getByRole("button", { name: /임진왜란/ })).toBeInTheDocument();
+    expect(within(timeline).queryByRole("button", { name: /훈민정음 반포/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "선택한 사건 상세" })).toHaveTextContent("훈민정음 반포");
+    expect(screen.getByRole("button", { name: "필터 초기화" })).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText("사건 검색"));
+    await user.type(screen.getByLabelText("사건 검색"), "없는 사건");
+
+    expect(screen.getByText("조건에 맞는 사건이 없습니다.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "필터 초기화" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "필터 초기화" }));
+
+    expect(within(timeline).getByRole("button", { name: /훈민정음 반포/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "필터 초기화" })).not.toBeInTheDocument();
+  });
+
+  it("renders readable year-gap labels in horizontal and vertical timelines", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const gapSummary = screen.getByLabelText("이전 사건에서 146년 뒤");
+    expect(gapSummary).toHaveTextContent("146년 뒤");
+    expect(gapSummary.closest("li")).toHaveStyle({ "--timeline-gap": "163px" });
+
+    await user.click(screen.getByRole("button", { name: "세로 보기" }));
+
+    expect(screen.getByRole("list", { name: "역사 연표" })).toHaveAttribute("data-view-mode", "vertical");
+    expect(screen.getByLabelText("이전 사건에서 146년 뒤")).toHaveTextContent("146년 뒤");
+  });
+
   it("adds a student event with group metadata and displays it", async () => {
     const user = userEvent.setup();
     render(<App />);

@@ -9,6 +9,7 @@ import { Toolbar } from "./components/Toolbar";
 import { defaultEvents } from "./data/defaultEvents";
 import { buildStarterLessonPayload, getStarterLessonPacks } from "./lib/lessonPack";
 import { createUserEvent, parseImportedEvents, sortEvents } from "./lib/timeline";
+import { filterTimelineEvents, type TimelineFilters } from "./lib/timelineView";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
 import type { EventInput, ExportPayload, UserTimelineEvent, ViewMode } from "./types";
 
@@ -17,6 +18,7 @@ type ToolMessage = {
   text: string;
 };
 const DEFAULT_EVENT_IDS = new Set(defaultEvents.map((event) => event.id));
+const EMPTY_TIMELINE_FILTERS: TimelineFilters = { query: "", groupName: "", category: "" };
 
 export default function App() {
   const starterPacks = useMemo(() => getStarterLessonPacks(), []);
@@ -26,6 +28,7 @@ export default function App() {
   const [initialSavedState] = useState(() => loadSavedState());
   const [userEvents, setUserEvents] = useState<UserTimelineEvent[]>(initialSavedState.events);
   const [viewMode, setViewMode] = useState<ViewMode>(initialSavedState.viewMode);
+  const [timelineFilters, setTimelineFilters] = useState<TimelineFilters>(EMPTY_TIMELINE_FILTERS);
   const [selectedEventId, setSelectedEventId] = useState<string>(defaultEvents[0]?.id ?? "");
   const [formError, setFormError] = useState("");
   const [toolMessage, setToolMessage] = useState<ToolMessage | null>(null);
@@ -43,6 +46,10 @@ export default function App() {
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
+  const filteredTimelineEvents = useMemo(
+    () => filterTimelineEvents(events, timelineFilters),
+    [events, timelineFilters]
+  );
   const selectedEvent = events.find((event) => event.id === selectedEventId) ?? events[0];
   const editingEvent = editingEventId ? userEvents.find((event) => event.id === editingEventId) : null;
   const editingInput = useMemo(() => buildEditableInput(editingEvent), [editingEvent]);
@@ -368,9 +375,12 @@ export default function App() {
         </div>
         <div id="workspace-timeline" ref={timelinePanelRef} className="workspace-panel" role="tabpanel" aria-labelledby="workspace-tab-timeline" data-active={activeWorkspaceTab === "timeline"}>
           <Timeline
-            events={events}
+            events={filteredTimelineEvents}
+            filterOptionsEvents={events}
+            filters={timelineFilters}
             selectedEventId={selectedEvent?.id ?? ""}
             viewMode={viewMode}
+            onFiltersChange={setTimelineFilters}
             onSelectEvent={handleSelectEvent}
           />
         </div>
