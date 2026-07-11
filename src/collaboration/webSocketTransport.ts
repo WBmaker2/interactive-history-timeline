@@ -62,7 +62,7 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
       }
       const operationResult = sanitizeEventOperation(operation);
       if (!operationResult.ok) {
-        emitRejection("올바르지 않은 협업 작업입니다.");
+        emitRejection(operationResult.message);
         return;
       }
       send({ type: "event-operation", operation: operationResult.value });
@@ -83,7 +83,7 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
 
     leave() {
       intentionallyClosed = true;
-      send({ type: "leave-room" });
+      send({ type: roomSession?.role === "teacher" ? "end-room" : "leave-room" });
       socket?.close();
       socket = null;
       roomSession = null;
@@ -130,6 +130,7 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
       roomSession = { ...roomSession, presence: message.presence };
     }
     if (message.type === "room-ended") {
+      intentionallyClosed = true;
       roomSession = null;
     }
     if (message.type === "error" && pendingRequest) {
@@ -157,7 +158,7 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
       pending.reject(new Error("협업 서버 연결이 종료되었습니다."));
     }
     if (roomSession && !intentionallyClosed) {
-      emit({ type: "error", message: "협업 서버 연결이 종료되었습니다." });
+      emit({ type: "connection-closed", message: "협업 서버 연결이 끊어졌습니다. 다시 연결해 주세요." });
     }
     roomSession = null;
     socket = null;

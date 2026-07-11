@@ -9,8 +9,7 @@ import {
   type RoomSession,
   type ServerMessage,
   sanitizeEventOperation,
-  sanitizeRoomEvents,
-  validateEventOperation
+  sanitizeRoomEvents
 } from "./protocol";
 import type { CollaborationTransport } from "./transport";
 
@@ -211,11 +210,6 @@ export function createBroadcastTransport(options: BroadcastTransportOptions = {}
         emit({ type: "error", message: "먼저 협업방에 참여해 주세요." });
         return;
       }
-      if (validateEventOperation(operation)) {
-        emitLocalRejection("올바르지 않은 협업 작업입니다.");
-        return;
-      }
-
       if (roomSession.role === "teacher") {
         const result = applyOperation(operation);
         if (result.accepted) {

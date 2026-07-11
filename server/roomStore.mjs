@@ -3,7 +3,8 @@ import {
   COLLABORATION_EVENT_LIMITS,
   operationWins,
   sanitizeEventList,
-  sanitizeEventOperation
+  sanitizeEventOperation,
+  sanitizeUserTimelineEvent
 } from "../shared/eventPolicy.mjs";
 import { generateRoomCode, isRoomCode, normalizeRoomCode } from "../shared/roomCode.mjs";
 
@@ -68,12 +69,16 @@ export class RoomStore {
   applyOperation(code, session, operation) {
     const room = this.#getActiveRoom(code);
     if (!room.members.has(session.memberId)) {
-      return { accepted: false, reason: "not-in-room" };
+      return { accepted: false, reason: "unauthorized" };
+    }
+
+    if (isEventUpsert(operation) && !sanitizeUserTimelineEvent(operation.event).ok) {
+      return { accepted: false, reason: "malformed-event" };
     }
 
     const operationResult = sanitizeEventOperation(operation);
     if (!operationResult.ok) {
-      return { accepted: false, reason: "invalid-operation" };
+      return { accepted: false, reason: "malformed-operation" };
     }
     const sanitizedOperation = operationResult.value;
     if (room.seenOperationIds.has(sanitizedOperation.opId)) {
@@ -91,7 +96,7 @@ export class RoomStore {
     if (sanitizedOperation.type === "event-upsert") {
       const activeEventCount = this.#activeEventCount(room);
       if ((!current || current.deleted) && activeEventCount >= COLLABORATION_EVENT_LIMITS.maxEvents) {
-        return { accepted: false, reason: "invalid-operation" };
+        return { accepted: false, reason: "event-limit" };
       }
       room.records.set(eventId, {
         event: cloneEvent(sanitizedOperation.event),
@@ -184,6 +189,10 @@ export class RoomStore {
       ...(includeTeacherToken ? { teacherToken: room.teacherToken } : {})
     };
   }
+}
+
+function isEventUpsert(operation) {
+  return typeof operation === "object" && operation !== null && operation.type === "event-upsert";
 }
 
 function cloneEvent(event) {

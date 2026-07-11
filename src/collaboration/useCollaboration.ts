@@ -196,6 +196,11 @@ export function useCollaboration({
       setState(IDLE_STATE);
       return;
     }
+    if (message.type === "connection-closed") {
+      detachTransport(false);
+      setState({ ...IDLE_STATE, status: "error", error: message.message });
+      return;
+    }
     setState((current) => ({ ...current, error: message.message }));
   }
 

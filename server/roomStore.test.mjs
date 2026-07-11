@@ -28,6 +28,15 @@ function operation(eventId, updatedAt, clientId, overrides = {}) {
   };
 }
 
+class CapturingRoomStore extends RoomStore {
+  joinedSession = null;
+
+  joinRoom(...args) {
+    this.joinedSession = super.joinRoom(...args);
+    return this.joinedSession;
+  }
+}
+
 test("creates six-character rooms and gives joined students the current snapshot and presence", () => {
   const store = new RoomStore({ codeGenerator: () => "AB23CD", tokenGenerator: () => "teacher-secret" });
   const teacher = store.createRoom([event("first")]);
@@ -125,8 +134,36 @@ test("rejects malformed, duplicate-ID, and oversized event data without changing
     operation("oversized", 1, "student-a", { title: "가".repeat(81) })
   );
 
-  assert.deepEqual(rejected, { accepted: false, reason: "invalid-operation" });
+  assert.deepEqual(rejected, { accepted: false, reason: "malformed-event" });
   assert.deepEqual(store.getSnapshot(teacher.code).events.map((candidate) => candidate.id), ["kept"]);
+});
+
+test("distinguishes malformed operations, event limits, and unauthorized members", () => {
+  const store = new RoomStore();
+  const teacher = store.createRoom([event("kept")]);
+  const student = store.joinRoom(teacher.code);
+
+  assert.deepEqual(
+    store.applyOperation(teacher.code, student, {
+      type: "event-delete",
+      opId: "bad-delete",
+      clientId: "student-a",
+      updatedAt: 1,
+      eventId: ""
+    }),
+    { accepted: false, reason: "malformed-operation" }
+  );
+  assert.deepEqual(
+    store.applyOperation(teacher.code, { ...student, memberId: "not-a-member" }, operation("blocked", 2, "outsider")),
+    { accepted: false, reason: "unauthorized" }
+  );
+
+  const fullTeacher = store.createRoom(Array.from({ length: 200 }, (_, index) => event(`full-${index}`)));
+  const fullStudent = store.joinRoom(fullTeacher.code);
+  assert.deepEqual(
+    store.applyOperation(fullTeacher.code, fullStudent, operation("full-200", 3, "student-b")),
+    { accepted: false, reason: "event-limit" }
+  );
 });
 
 test("strips unknown identity fields before storing initial events and upserts", () => {
@@ -234,7 +271,94 @@ test("WebSocket server rejects the 201st event with an authoritative snapshot an
   const snapshot = await studentMessages.take((message) => message.type === "snapshot");
   const error = await studentMessages.take((message) => message.type === "error");
   assert.equal(snapshot.events.length, 200);
-  assert.match(error.message, /200개|최신 연표/);
+  assert.match(error.message, /200개/);
+  assert.match(error.message, /최신 연표/);
+});
+
+test("WebSocket server maps malformed, duplicate, stale, and unauthorized rejections accurately", async (t) => {
+  const roomStore = new CapturingRoomStore();
+  const server = createCollaborationServer({ port: 0, roomStore });
+  await server.start();
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) {
+      socket.terminate();
+    }
+    await server.stop();
+  });
+
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+  const teacher = await connect(endpoint);
+  sockets.push(teacher);
+  const teacherMessages = createMessageQueue(teacher);
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("mapped")] }));
+  const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  sockets.push(student);
+  const studentMessages = createMessageQueue(student);
+  student.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
+
+  const takeRejection = async () => {
+    await studentMessages.take((message) => message.type === "snapshot");
+    return (await studentMessages.take((message) => message.type === "error")).message;
+  };
+
+  student.send(
+    JSON.stringify({
+      type: "event-operation",
+      operation: { type: "event-delete", opId: "bad-delete", clientId: "student-a", updatedAt: 5, eventId: "" }
+    })
+  );
+  const malformedOperationMessage = await takeRejection();
+  assert.match(malformedOperationMessage, /협업 작업.*올바르지/);
+  assert.doesNotMatch(malformedOperationMessage, /200개/);
+
+  student.send(
+    JSON.stringify({
+      type: "event-operation",
+      operation: operation("malformed", 10, "student-a", { title: "가".repeat(81) })
+    })
+  );
+  const malformedMessage = await takeRejection();
+  assert.match(malformedMessage, /사건 데이터.*올바르지/);
+  assert.doesNotMatch(malformedMessage, /200개/);
+
+  const duplicateOperation = operation("mapped", 20, "student-a", { title: "적용된 변경" });
+  student.send(JSON.stringify({ type: "event-operation", operation: duplicateOperation }));
+  await studentMessages.take(
+    (message) => message.type === "snapshot" && message.events.some((candidate) => candidate.title === "적용된 변경")
+  );
+  student.send(JSON.stringify({ type: "event-operation", operation: duplicateOperation }));
+  const duplicateMessage = await takeRejection();
+  assert.match(duplicateMessage, /이미 처리/);
+  assert.doesNotMatch(duplicateMessage, /200개/);
+
+  student.send(
+    JSON.stringify({ type: "event-operation", operation: operation("mapped", 30, "student-z", { title: "최신 변경" }) })
+  );
+  await studentMessages.take(
+    (message) => message.type === "snapshot" && message.events.some((candidate) => candidate.title === "최신 변경")
+  );
+  student.send(
+    JSON.stringify({ type: "event-operation", operation: operation("mapped", 29, "student-z", { title: "오래된 변경" }) })
+  );
+  const staleMessage = await takeRejection();
+  assert.match(staleMessage, /더 최신/);
+  assert.doesNotMatch(staleMessage, /200개/);
+
+  roomStore.leaveRoom(teacherSession.session.code, roomStore.joinedSession);
+  student.send(JSON.stringify({ type: "event-operation", operation: operation("blocked", 40, "student-a") }));
+  const unauthorizedMessage = await takeRejection();
+  assert.match(unauthorizedMessage, /권한/);
+  assert.doesNotMatch(unauthorizedMessage, /200개/);
+
+  const teacherClosed = waitForClose(teacher);
+  const studentClosed = waitForClose(student);
+  teacher.send(JSON.stringify({ type: "end-room" }));
+  await Promise.all([teacherClosed, studentClosed]);
 });
 
 test("WebSocket server broadcasts room-ended and closes all room connections at the exact six-hour boundary", async (t) => {
@@ -267,6 +391,57 @@ test("WebSocket server broadcasts room-ended and closes all room connections at 
   ]);
   assert.equal(teacherEnded.type, "room-ended");
   assert.equal(studentEnded.type, "room-ended");
+  assert.equal(server.connectionCount, 0);
+  assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
+});
+
+test("student exit keeps a real WebSocket room alive while teacher exit ends it", async (t) => {
+  const roomStore = new RoomStore();
+  const server = createCollaborationServer({ port: 0, roomStore });
+  await server.start();
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) {
+      socket.terminate();
+    }
+    await server.stop();
+  });
+
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+  const teacher = await connect(endpoint);
+  sockets.push(teacher);
+  const teacherMessages = createMessageQueue(teacher);
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("exit-semantics")] }));
+  const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  sockets.push(student);
+  const studentMessages = createMessageQueue(student);
+  student.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
+
+  const studentClosed = waitForClose(student);
+  student.send(JSON.stringify({ type: "leave-room" }));
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 1);
+  student.close();
+  await studentClosed;
+
+  const replacement = await connect(endpoint);
+  sockets.push(replacement);
+  const replacementMessages = createMessageQueue(replacement);
+  replacement.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await replacementMessages.take((message) => message.type === "room-session");
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
+  assert.equal(roomStore.getSnapshot(teacherSession.session.code).presence, 2);
+
+  const teacherClosed = waitForClose(teacher);
+  const replacementClosed = waitForClose(replacement);
+  teacher.send(JSON.stringify({ type: "leave-room" }));
+
+  assert.equal((await teacherMessages.take((message) => message.type === "room-ended")).type, "room-ended");
+  assert.equal((await replacementMessages.take((message) => message.type === "room-ended")).type, "room-ended");
+  await Promise.all([teacherClosed, replacementClosed]);
   assert.equal(server.connectionCount, 0);
   assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
 });

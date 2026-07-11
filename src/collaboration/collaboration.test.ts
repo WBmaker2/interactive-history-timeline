@@ -164,6 +164,40 @@ describe("Broadcast collaboration transport", () => {
     expect(TestBroadcastChannel.channels.size).toBe(0);
   });
 
+  it("keeps a room alive when a student leaves and ends it when the teacher leaves", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DM"
+    });
+    const teacherSession = await teacher.createRoom([firstEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    await student.joinRoom(teacherSession.code);
+
+    student.leave();
+    await flushBroadcast();
+
+    const replacement = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "replacement-client",
+      joinTimeoutMs: 100
+    });
+    const replacementMessages: ServerMessage[] = [];
+    replacement.subscribe((message) => replacementMessages.push(message));
+    await expect(replacement.joinRoom(teacherSession.code)).resolves.toMatchObject({ role: "student" });
+    replacementMessages.length = 0;
+
+    teacher.leave();
+    await flushBroadcast();
+
+    expect(replacementMessages).toContainEqual({ type: "room-ended" });
+    expect(TestBroadcastChannel.channels.size).toBe(0);
+  });
+
   it("strips unknown identity fields from created and joined snapshots", async () => {
     const unsafeEvent = { ...firstEvent, studentName: "저장하면 안 되는 이름" } as UserTimelineEvent;
     const teacher = createBroadcastTransport({
@@ -245,10 +279,54 @@ describe("Broadcast collaboration transport", () => {
     });
 
     expect(studentMessages[0]).toEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
-    expect(studentMessages[1]).toEqual(
-      expect.objectContaining({ type: "error", message: expect.stringMatching(/최신 연표/) })
-    );
+    expect(studentMessages[1]).toEqual(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/사건 이름.*올바르지.*최신 연표/)
+    }));
+    expect(studentMessages[1].type === "error" ? studentMessages[1].message : "").not.toMatch(/200개/);
     student.leave();
+    teacher.leave();
+  });
+
+  it("reports duplicate and stale operations without blaming the event limit", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23DN"
+    });
+    const teacherMessages: ServerMessage[] = [];
+    teacher.subscribe((message) => teacherMessages.push(message));
+    await teacher.createRoom([firstEvent]);
+
+    const acceptedOperation: EventOperation = {
+      type: "event-upsert",
+      opId: "accepted-operation",
+      clientId: "teacher-client",
+      updatedAt: 100,
+      event: { ...firstEvent, title: "최신 사건" }
+    };
+    teacher.publish(acceptedOperation);
+    teacherMessages.length = 0;
+
+    teacher.publish(acceptedOperation);
+    expect(teacherMessages[1]).toEqual(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/이미 처리.*최신 연표/)
+    }));
+    expect(teacherMessages[1].type === "error" ? teacherMessages[1].message : "").not.toMatch(/200개/);
+    teacherMessages.length = 0;
+
+    teacher.publish({
+      ...acceptedOperation,
+      opId: "stale-operation",
+      updatedAt: 99,
+      event: { ...firstEvent, title: "오래된 사건" }
+    });
+    expect(teacherMessages[1]).toEqual(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/더 최신.*최신 연표/)
+    }));
+    expect(teacherMessages[1].type === "error" ? teacherMessages[1].message : "").not.toMatch(/200개/);
     teacher.leave();
   });
 
@@ -420,7 +498,7 @@ describe("WebSocket collaboration transport", () => {
     TestWebSocket.instances = [];
   });
 
-  it("sends room requests after connecting, accepts server snapshots, and closes on leave", async () => {
+  it("ends the room when teacher cleanup invokes leave", async () => {
     const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
     const roomPromise = transport.createRoom([firstEvent]);
     await nextMicrotask();
@@ -439,7 +517,72 @@ describe("WebSocket collaboration transport", () => {
     expect(received).toContainEqual(expect.objectContaining({ type: "snapshot", presence: 2 }));
 
     transport.leave();
+    expect(socket.sent.map((message) => JSON.parse(message).type)).toContain("end-room");
+    expect(socket.sent.map((message) => JSON.parse(message).type)).not.toContain("leave-room");
+    expect(received.some((message) => message.type === "connection-closed")).toBe(false);
     expect(socket.readyState).toBe(3);
+  });
+
+  it("leaves without ending the room when a student invokes leave", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.joinRoom("WS23AD");
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+    socket.receive({
+      type: "room-session",
+      session: { code: "WS23AD", role: "student", presence: 2, events: [firstEvent] }
+    });
+    await roomPromise;
+    const received: ServerMessage[] = [];
+    transport.subscribe((message) => received.push(message));
+
+    transport.leave();
+
+    expect(socket.sent.map((message) => JSON.parse(message).type)).toContain("leave-room");
+    expect(socket.sent.map((message) => JSON.parse(message).type)).not.toContain("end-room");
+    expect(received.some((message) => message.type === "connection-closed")).toBe(false);
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("emits a distinct reconnect message when a connected socket closes unexpectedly", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.joinRoom("WS23AE");
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+    socket.receive({
+      type: "room-session",
+      session: { code: "WS23AE", role: "student", presence: 2, events: [firstEvent] }
+    });
+    await roomPromise;
+    const received: ServerMessage[] = [];
+    transport.subscribe((message) => received.push(message));
+
+    socket.close();
+
+    expect(received).toContainEqual({
+      type: "connection-closed",
+      message: expect.stringMatching(/연결.*끊|다시 연결/)
+    });
+    expect(received.some((message) => message.type === "error")).toBe(false);
+  });
+
+  it("does not report an unexpected close after room-ended", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.joinRoom("WS23AF");
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+    socket.receive({
+      type: "room-session",
+      session: { code: "WS23AF", role: "student", presence: 2, events: [firstEvent] }
+    });
+    await roomPromise;
+    const received: ServerMessage[] = [];
+    transport.subscribe((message) => received.push(message));
+
+    socket.receive({ type: "room-ended" });
+    socket.close();
+
+    expect(received).toEqual([{ type: "room-ended" }]);
   });
 
   it("rolls back an invalid local operation before sending it", async () => {
@@ -464,9 +607,10 @@ describe("WebSocket collaboration transport", () => {
     });
 
     expect(received[0]).toEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
-    expect(received[1]).toEqual(
-      expect.objectContaining({ type: "error", message: expect.stringMatching(/최신 연표/) })
-    );
+    expect(received[1]).toEqual(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/사건 이름.*올바르지.*최신 연표/)
+    }));
     expect(socket.sent.map((message) => JSON.parse(message).type)).not.toContain("event-operation");
     transport.leave();
   });
@@ -543,6 +687,25 @@ function CollaborationHarness({
     createElement("output", null, events.map((event) => event.title).join(",")),
     createElement("output", null, collaboration.status),
     createElement("output", null, collaboration.error ?? "")
+  );
+}
+
+function CollaborationPanelHarness({ transport }: { transport: TestTransport }) {
+  const [events, setEvents] = useState<UserTimelineEvent[]>([firstEvent]);
+  const collaboration = useCollaboration({
+    userEvents: events,
+    setUserEvents: setEvents,
+    transportFactory: () => transport
+  });
+
+  return createElement(
+    "div",
+    null,
+    createElement(CollaborationPanel, collaboration),
+    createElement("output", { "aria-label": "협업 상태" }, collaboration.status),
+    createElement("output", { "aria-label": "협업 방 코드" }, collaboration.roomCode ?? "없음"),
+    createElement("output", { "aria-label": "협업 역할" }, collaboration.role ?? "없음"),
+    createElement("output", { "aria-label": "협업 인원" }, String(collaboration.presence))
   );
 }
 
@@ -623,6 +786,33 @@ describe("useCollaboration", () => {
 
     expect(screen.getByText("idle")).toBeInTheDocument();
   });
+
+  it("clears room ownership and teacher controls after an unexpected connection close", async () => {
+    const user = userEvent.setup();
+    const transport = new TestTransport();
+    render(createElement(CollaborationPanelHarness, { transport }));
+
+    await user.click(screen.getByRole("button", { name: "방 만들기" }));
+    expect(screen.getByRole("button", { name: "방 종료" })).toBeInTheDocument();
+    expect(screen.getByLabelText("협업 방 코드")).toHaveTextContent("HK23AB");
+    expect(screen.getByLabelText("협업 역할")).toHaveTextContent("teacher");
+    expect(screen.getByLabelText("협업 인원")).toHaveTextContent("1");
+
+    await act(async () => {
+      transport.emit({
+        type: "connection-closed",
+        message: "협업 서버 연결이 끊어졌습니다. 다시 연결해 주세요."
+      });
+    });
+
+    expect(screen.getByLabelText("협업 상태")).toHaveTextContent("error");
+    expect(screen.getByLabelText("협업 방 코드")).toHaveTextContent("없음");
+    expect(screen.getByLabelText("협업 역할")).toHaveTextContent("없음");
+    expect(screen.getByLabelText("협업 인원")).toHaveTextContent("0");
+    expect(screen.queryByRole("button", { name: "방 종료" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "코드 복사" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("협업 서버 연결이 끊어졌습니다. 다시 연결해 주세요.");
+  });
 });
 
 describe("CollaborationPanel clipboard feedback", () => {
@@ -666,6 +856,22 @@ it("uses natural Korean wording for a connected student", () => {
   render(createElement(CollaborationPanel, { ...connectedPanelProps(), role: "student", presence: 2 }));
 
   expect(screen.getByText("학생으로 연결됨 · 2명 참여")).toBeInTheDocument();
+});
+
+describe("CollaborationPanel role actions", () => {
+  it("shows only room end to a teacher", () => {
+    render(createElement(CollaborationPanel, connectedPanelProps()));
+
+    expect(screen.getByRole("button", { name: "방 종료" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "방 나가기" })).not.toBeInTheDocument();
+  });
+
+  it("shows only room leave to a student", () => {
+    render(createElement(CollaborationPanel, { ...connectedPanelProps(), role: "student" }));
+
+    expect(screen.getByRole("button", { name: "방 나가기" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "방 종료" })).not.toBeInTheDocument();
+  });
 });
 
 function connectedPanelProps() {

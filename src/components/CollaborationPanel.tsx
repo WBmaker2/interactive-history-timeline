@@ -56,14 +56,15 @@ export function CollaborationPanel({
           <button type="button" className="secondary-button" onClick={() => void copyRoomCode()}>
             코드 복사
           </button>
-          <button type="button" className="secondary-button" onClick={leaveRoom}>
-            방 나가기
-          </button>
           {role === "teacher" ? (
             <button type="button" className="danger-button" onClick={endRoom}>
               방 종료
             </button>
-          ) : null}
+          ) : (
+            <button type="button" className="secondary-button" onClick={leaveRoom}>
+              방 나가기
+            </button>
+          )}
         </div>
       ) : (
         <div className="collaboration-join-actions">

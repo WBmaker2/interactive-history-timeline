@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
+import { COLLABORATION_EVENT_LIMITS } from "../shared/eventPolicy.mjs";
 import { RoomStore, RoomStoreError } from "./roomStore.mjs";
 
 const DEFAULT_PORT = 8787;
@@ -111,7 +112,7 @@ export function createCollaborationServer({
       if (message.type === "event-operation") {
         const result = roomStore.applyOperation(context.session.code, context.session, message.operation);
         if (!result.accepted) {
-          sendOperationRejection(context);
+          sendOperationRejection(context, result.reason);
           return;
         }
         broadcastSnapshot(context.session.code, result.snapshot);
@@ -142,6 +143,13 @@ export function createCollaborationServer({
     }
     const { code } = context.session;
     try {
+      if (context.session.role === "teacher") {
+        const result = roomStore.endRoom(code, context.session);
+        if (result.ended) {
+          closeRoomConnections(code);
+          return;
+        }
+      }
       roomStore.leaveRoom(code, context.session);
       broadcastPresence(code);
     } catch {
@@ -155,13 +163,13 @@ export function createCollaborationServer({
     broadcast(code, { type: "snapshot", events: snapshot.events, presence: snapshot.presence });
   }
 
-  function sendOperationRejection(context) {
+  function sendOperationRejection(context, reason) {
     try {
       const snapshot = roomStore.getSnapshot(context.session.code);
       send(context.socket, { type: "snapshot", events: snapshot.events, presence: snapshot.presence });
       send(context.socket, {
         type: "error",
-        message: "협업 변경을 적용하지 못해 최신 연표로 되돌렸습니다. 사건은 200개까지 추가할 수 있습니다."
+        message: operationRejectionMessage(reason)
       });
     } catch {
       send(context.socket, { type: "error", message: "협업방이 종료되었거나 만료되었습니다." });
@@ -200,6 +208,28 @@ export function createCollaborationServer({
       }
     }
   }
+}
+
+function operationRejectionMessage(reason) {
+  if (reason === "malformed-event") {
+    return "사건 데이터 형식이 올바르지 않아 변경을 적용하지 못했습니다. 최신 연표로 되돌렸습니다.";
+  }
+  if (reason === "malformed-operation") {
+    return "협업 작업 형식이 올바르지 않아 변경을 적용하지 못했습니다. 최신 연표로 되돌렸습니다.";
+  }
+  if (reason === "event-limit") {
+    return `협업 연표에는 사건을 ${COLLABORATION_EVENT_LIMITS.maxEvents}개까지만 추가할 수 있습니다. 최신 연표로 되돌렸습니다.`;
+  }
+  if (reason === "duplicate-operation") {
+    return "이미 처리한 협업 변경입니다. 최신 연표로 되돌렸습니다.";
+  }
+  if (reason === "stale-operation") {
+    return "더 최신인 협업 변경이 이미 적용되었습니다. 최신 연표로 되돌렸습니다.";
+  }
+  if (reason === "unauthorized") {
+    return "이 협업방에서 변경할 권한이 없습니다. 최신 연표로 되돌렸습니다.";
+  }
+  return "협업 변경을 적용하지 못했습니다. 최신 연표로 되돌렸습니다.";
 }
 
 function publicSession(session) {

@@ -36,6 +36,7 @@ export type ServerMessage =
   | { type: "snapshot"; events: UserTimelineEvent[]; presence: number }
   | { type: "presence"; presence: number }
   | { type: "room-ended" }
+  | { type: "connection-closed"; message: string }
   | { type: "error"; message: string };
 
 export {
