@@ -25,7 +25,6 @@ export class RoomStore {
   }
 
   createRoom(candidateEvents) {
-    this.expireIdleRooms();
     const initialEvents = this.#sanitizeEvents(candidateEvents);
 
     const code = this.#createUniqueCode();
@@ -140,7 +139,7 @@ export class RoomStore {
     const now = this.#now();
     const expiredCodes = [];
     for (const [code, room] of this.#rooms) {
-      if (now - room.lastActiveAt >= ROOM_IDLE_TTL_MS) {
+      if (this.#isExpired(room, now)) {
         this.#rooms.delete(code);
         expiredCodes.push(code);
       }
@@ -157,13 +156,16 @@ export class RoomStore {
   }
 
   #getActiveRoom(code) {
-    this.expireIdleRooms();
     const normalizedCode = normalizeRoomCode(code);
     const room = this.#rooms.get(normalizedCode);
-    if (!room) {
+    if (!room || this.#isExpired(room)) {
       throw new RoomStoreError("찾을 수 없거나 만료된 방입니다.");
     }
     return room;
+  }
+
+  #isExpired(room, now = this.#now()) {
+    return now - room.lastActiveAt >= ROOM_IDLE_TTL_MS;
   }
 
   #createUniqueCode() {

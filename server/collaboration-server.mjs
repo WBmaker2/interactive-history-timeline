@@ -43,7 +43,7 @@ export function createCollaborationServer({
         const context = { socket, session: null };
         connections.set(socket, context);
         socket.on("message", (data) => handleMessage(context, data));
-        socket.on("close", () => leaveConnection(context));
+        socket.on("close", () => leaveConnection(context, false));
       });
     },
 
@@ -100,7 +100,7 @@ export function createCollaborationServer({
       }
 
       if (message.type === "leave-room") {
-        leaveConnection(context);
+        leaveConnection(context, true);
         return;
       }
 
@@ -136,7 +136,11 @@ export function createCollaborationServer({
     }
   }
 
-  function leaveConnection(context) {
+  function leaveConnection(context, closeSocket) {
+    expireRoomsAndCloseConnections();
+    if (!connections.has(context.socket)) {
+      return;
+    }
     if (!context.session) {
       connections.delete(context.socket);
       return;
@@ -156,6 +160,9 @@ export function createCollaborationServer({
       // The teacher may already have ended this ephemeral room.
     }
     context.session = null;
+    if (closeSocket && context.socket.readyState === context.socket.OPEN) {
+      context.socket.close(1000, "left-room");
+    }
     connections.delete(context.socket);
   }
 

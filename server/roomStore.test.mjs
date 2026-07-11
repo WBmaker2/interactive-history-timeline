@@ -395,6 +395,46 @@ test("WebSocket server broadcasts room-ended and closes all room connections at 
   assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
 });
 
+test("teacher socket close at the exact expiry boundary closes every room connection", async (t) => {
+  let now = 30 * HOUR;
+  const roomStore = new RoomStore({ now: () => now });
+  const server = createCollaborationServer({ port: 0, roomStore, expiryCheckIntervalMs: 60_000 });
+  await server.start();
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) {
+      socket.terminate();
+    }
+    await server.stop();
+  });
+
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+  const teacher = await connect(endpoint);
+  sockets.push(teacher);
+  const teacherMessages = createMessageQueue(teacher);
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("expiry-close-race")] }));
+  const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  sockets.push(student);
+  const studentMessages = createMessageQueue(student);
+  student.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
+  const teacherClosed = waitForClose(teacher);
+  const studentClosed = waitForClose(student);
+
+  now += 6 * HOUR;
+  teacher.close();
+
+  await teacherClosed;
+  assert.equal((await studentMessages.take((message) => message.type === "room-ended")).type, "room-ended");
+  await studentClosed;
+  assert.equal(server.connectionCount, 0);
+  assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() to finish after expiry cleanup.");
+});
+
 test("student exit keeps a real WebSocket room alive while teacher exit ends it", async (t) => {
   const roomStore = new RoomStore();
   const server = createCollaborationServer({ port: 0, roomStore });
@@ -421,11 +461,14 @@ test("student exit keeps a real WebSocket room alive while teacher exit ends it"
   await studentMessages.take((message) => message.type === "room-session");
   await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
 
-  const studentClosed = waitForClose(student);
+  const studentClosed = waitForCloseEvent(student);
   student.send(JSON.stringify({ type: "leave-room" }));
   await teacherMessages.take((message) => message.type === "presence" && message.presence === 1);
-  student.close();
-  await studentClosed;
+  const studentClose = await studentClosed;
+  assert.equal(studentClose.code, 1000);
+  assert.equal(studentClose.reason, "left-room");
+  assert.equal(student.readyState, WebSocket.CLOSED);
+  assert.equal(server.connectionCount, 1);
 
   const replacement = await connect(endpoint);
   sockets.push(replacement);
@@ -444,6 +487,7 @@ test("student exit keeps a real WebSocket room alive while teacher exit ends it"
   await Promise.all([teacherClosed, replacementClosed]);
   assert.equal(server.connectionCount, 0);
   assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() to finish after explicit leave cleanup.");
 });
 
 function connect(endpoint) {
@@ -466,6 +510,30 @@ function waitForClose(socket) {
       resolve();
     });
   });
+}
+
+function waitForCloseEvent(socket) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Expected WebSocket connection to close.")), 1_000);
+    socket.once("close", (code, reason) => {
+      clearTimeout(timeout);
+      resolve({ code, reason: reason.toString() });
+    });
+  });
+}
+
+async function resolvesWithin(promise, timeoutMs, message) {
+  let timeout;
+  try {
+    await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function createMessageQueue(socket) {
