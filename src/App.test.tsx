@@ -3,7 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { defaultEvents } from "./data/defaultEvents";
 import { getStarterLessonPacks } from "./lib/lessonPack";
+import { USER_EVENTS_STORAGE_KEY } from "./lib/storage";
 import { IMPORT_LIMITS } from "./lib/timeline";
 
 const TEACHER_GUIDE_URL =
@@ -173,6 +175,83 @@ describe("App", () => {
     expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: /집현전 설치/ })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("예시 수업팩을 연표에 적용했습니다.");
+  });
+
+  it("preserves the existing event and exact saved envelope when starter replacement is cancelled", async () => {
+    const user = userEvent.setup();
+    const existingEnvelope = JSON.stringify({
+      version: 2,
+      events: [
+        {
+          id: "student-existing",
+          year: 1450,
+          title: "기존 학생 사건",
+          description: "수업팩 적용을 취소해도 그대로 남아야 합니다.",
+          source: "user"
+        }
+      ]
+    });
+    const packs = getStarterLessonPacks();
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    localStorage.setItem(USER_EVENTS_STORAGE_KEY, existingEnvelope);
+
+    render(<App />);
+
+    await user.click(screen.getByText("교사 도구"));
+    await user.click(screen.getByRole("button", { name: "예시 수업팩 적용" }));
+
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: /기존 학생 사건/ })).toBeInTheDocument();
+    for (const event of packs[0].events) {
+      expect(screen.queryByRole("button", { name: new RegExp(event.title) })).not.toBeInTheDocument();
+    }
+    expect(localStorage.getItem(USER_EVENTS_STORAGE_KEY)).toBe(existingEnvelope);
+    expect(screen.getByRole("status")).toHaveTextContent("예시 수업팩 적용을 취소했습니다.");
+  });
+
+  it("replaces student events with only the confirmed selected pack supplemental events", async () => {
+    const user = userEvent.setup();
+    const packs = getStarterLessonPacks();
+    const selectedPack = packs[2];
+    const defaultEventIds = new Set(defaultEvents.map((event) => event.id));
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    localStorage.setItem(
+      USER_EVENTS_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        events: [
+          {
+            id: "student-replaced",
+            year: 1450,
+            title: "교체 전 학생 사건",
+            description: "확인 뒤 선택한 수업팩 사건으로 교체됩니다.",
+            source: "user"
+          }
+        ]
+      })
+    );
+
+    render(<App />);
+
+    await user.click(screen.getByText("교사 도구"));
+    await user.selectOptions(screen.getByRole("combobox", { name: "예시 JSON 주제" }), selectedPack.id);
+    await user.click(screen.getByRole("button", { name: "예시 수업팩 적용" }));
+
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: /교체 전 학생 사건/ })).not.toBeInTheDocument();
+    for (const event of selectedPack.events) {
+      expect(screen.getByRole("button", { name: new RegExp(event.title) })).toBeInTheDocument();
+    }
+
+    await waitFor(() => {
+      const persisted = JSON.parse(localStorage.getItem(USER_EVENTS_STORAGE_KEY) ?? "") as {
+        version: number;
+        events: { id: string }[];
+      };
+      expect(persisted.version).toBe(2);
+      expect(persisted.events.map((event) => event.id)).toEqual(selectedPack.events.map((event) => event.id));
+      expect(persisted.events.some((event) => defaultEventIds.has(event.id))).toBe(false);
+    });
   });
 
   it("shows a persistent export backup alert when saved events are corrupt", () => {

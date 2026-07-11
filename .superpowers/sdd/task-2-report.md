@@ -45,3 +45,33 @@ Implemented the classroom workspace restructure while preserving Task 1 contract
 ## Concerns
 
 None identified. The temporary local dev server and Playwright captures were removed after visual verification.
+
+## Review Fix: Destructive Starter-Pack Safety Coverage
+
+Added two regression tests for starter-pack replacement when student events already exist:
+
+- Cancellation preserves the existing timeline event, leaves the exact serialized localStorage envelope unchanged, adds no starter-pack events, and shows neutral cancellation feedback.
+- Confirmation replaces student events with only the selected pack's supplemental events, persists schema version 2, and verifies that no persisted event ID belongs to the reserved default-event set.
+
+This was a coverage-only amendment. Both tests passed on their first focused run, so no RED result was expected and no production code changed.
+
+Focused verification:
+
+```text
+$ npm test -- src/App.test.tsx
+Test Files  1 passed (1)
+Tests       31 passed (31)
+```
+
+Final verification:
+
+```text
+$ npm test
+Test Files  4 passed (4)
+Tests       72 passed (72)
+
+$ npm run build
+vite build completed successfully (42 modules transformed)
+```
+
+Concerns: none.
