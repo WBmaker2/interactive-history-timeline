@@ -1,4 +1,5 @@
 .superpowers/
+.worktrees/
 .playwright-cli/
 node_modules/
 .vite/
