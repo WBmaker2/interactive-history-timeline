@@ -462,6 +462,11 @@ Commit: `feat: add teacher rooms and realtime collaboration`
 ### Task 6: Browser Regression Gate, Documentation, and Release Readiness
 
 **Files:**
+- Create: `src/data/appUpdates.ts`
+- Create: `src/components/UpdateHistory.tsx`
+- Modify: `src/App.tsx`
+- Modify: `src/App.test.tsx`
+- Modify: `src/styles.css`
 - Create: `playwright.config.ts`
 - Create: `e2e/classroom-flow.spec.ts`
 - Create: `e2e/collaboration.spec.ts`
@@ -474,9 +479,48 @@ Commit: `feat: add teacher rooms and realtime collaboration`
 
 **Interfaces:**
 - Consumes: complete application and collaboration server.
-- Produces: reproducible desktop/mobile release gate and operator documentation.
+- Produces: visible update-history dialog, reproducible desktop/mobile release gate, and operator documentation.
 
-- [ ] **Step 1: Write browser tests before adding their supporting configuration**
+- [ ] **Step 1: Write failing update-history tests**
+
+Create a small `업데이트 내역` button in the compact header utility area. It opens an accessible dialog with these records in newest-first order:
+
+```ts
+export const APP_UPDATES = [
+  {
+    date: "2026-07-12",
+    kind: "개선",
+    title: "수업 안정성·모바일·협업 개선",
+    details: ["안전한 저장과 가져오기", "모바일 작업 탭과 시간 간격", "이미지 처리와 교사방 협업"]
+  },
+  {
+    date: "2026-05-05",
+    kind: "개선",
+    title: "교사용 수업 운영 개선",
+    details: ["사건 수정·삭제", "모둠 정보와 수업 주제팩", "교사용 수업 가이드"]
+  },
+  {
+    date: "2026-04-20",
+    kind: "개발",
+    title: "디지털 역사 연표 첫 버전",
+    details: ["사건 입력과 연도순 정렬", "가로·세로 연표", "JSON 저장과 불러오기"]
+  }
+] as const;
+```
+
+Test button/dialog semantics, exact three dates, newest-first order, close button, Escape close, focus restoration, and mobile no-overflow behavior.
+
+- [ ] **Step 2: Run update-history tests and capture RED evidence**
+
+Run: `npm test -- src/App.test.tsx`
+
+Expected: FAIL because update history data and dialog do not exist.
+
+- [ ] **Step 3: Implement update-history button and dialog**
+
+Use the native `<dialog>` element with an accessible heading, a familiar close icon with `aria-label="업데이트 내역 닫기"`, focus trap supplied by the browser, and focus restoration to the trigger after close. Keep the trigger visually small but at least 40px high, and ensure it does not compete with the primary student workflow. Add a README maintenance note that every future app modification must append a concise dated record to `APP_UPDATES`.
+
+- [ ] **Step 4: Write browser tests before adding their supporting configuration**
 
 Cover:
 
@@ -486,29 +530,30 @@ test("starter pack application emits no duplicate-key console error", async ({ p
 test("filters and year-gap labels remain usable on desktop and mobile", async ({ page }) => {});
 test("two pages synchronize an event through BroadcastChannel", async ({ context }) => {});
 test("broken remote images fall back to the history badge", async ({ page }) => {});
+test("update history opens, lists dated releases, and restores focus", async ({ page }) => {});
 ```
 
 Each test must assert no horizontal document overflow and no unexpected console error.
 
-- [ ] **Step 2: Run browser tests and capture RED evidence**
+- [ ] **Step 5: Run browser tests and capture RED evidence**
 
 Run: `npm run test:e2e`
 
 Expected: FAIL because Playwright configuration and supporting script do not exist.
 
-- [ ] **Step 3: Add Playwright and CI release gate**
+- [ ] **Step 6: Add Playwright and CI release gate**
 
 Install `@playwright/test` as a dev dependency. Configure Chromium, base URL `/interactive-history-timeline/`, desktop 1440x900 and mobile 390x844 projects, screenshot on failure, and a Vite web server. Add `test:e2e` to package scripts. In Pages CI, install Chromium and run e2e after unit tests and build before artifact upload.
 
-- [ ] **Step 4: Add project and collaboration documentation**
+- [ ] **Step 7: Add project and collaboration documentation**
 
-`README.md` must include purpose, local setup, all scripts, storage/import limits, direct lesson packs, image handling, GitHub Pages behavior, BroadcastChannel limits, WebSocket environment setup, and links to teacher guides. `collaboration-server-guide.md` must explain local server start, `VITE_COLLAB_WS_URL`, TLS/WSS requirement for HTTPS Pages, ephemeral in-memory rooms, six-hour expiry, privacy limits, and production deployment responsibilities.
+`README.md` must include purpose, local setup, all scripts, storage/import limits, direct lesson packs, image handling, update-history maintenance rule, GitHub Pages behavior, BroadcastChannel limits, WebSocket environment setup, and links to teacher guides. `collaboration-server-guide.md` must explain local server start, `VITE_COLLAB_WS_URL`, TLS/WSS requirement for HTTPS Pages, ephemeral in-memory rooms, six-hour expiry, privacy limits, and production deployment responsibilities.
 
-- [ ] **Step 5: Ignore generated browser artifacts**
+- [ ] **Step 8: Ignore generated browser artifacts**
 
 Add `.playwright-mcp/`, `playwright-report/`, `test-results/`, and `blob-report/` to `.gitignore`.
 
-- [ ] **Step 6: Run the complete release gate and commit**
+- [ ] **Step 9: Run the complete release gate and commit**
 
 Run: `npm audit`
 
