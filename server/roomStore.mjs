@@ -25,7 +25,12 @@ export class RoomStore {
   }
 
   createRoom(candidateEvents) {
+    return this.createRoomWithExpiry(candidateEvents).session;
+  }
+
+  createRoomWithExpiry(candidateEvents) {
     const initialEvents = this.#sanitizeEvents(candidateEvents);
+    const expiredCodes = this.expireIdleRooms();
 
     const code = this.#createUniqueCode();
     const teacherToken = this.#tokenGenerator();
@@ -45,7 +50,10 @@ export class RoomStore {
     };
     this.#rooms.set(code, room);
 
-    return this.#session(room, "teacher", memberId, true);
+    return {
+      session: this.#session(room, "teacher", memberId, true),
+      expiredCodes
+    };
   }
 
   joinRoom(code, teacherToken) {

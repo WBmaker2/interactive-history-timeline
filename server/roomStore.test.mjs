@@ -118,6 +118,31 @@ test("allows only the teacher to end a room and expires idle rooms after six hou
   assert.throws(() => store.joinRoom(expiringTeacher.code), /찾을 수 없거나 만료된 방/);
 });
 
+test("direct room creation reports expiry and reuses a fixed expired code", () => {
+  let now = 12 * HOUR;
+  let tokenIndex = 0;
+  const store = new RoomStore({
+    now: () => now,
+    codeGenerator: () => "RE23US",
+    tokenGenerator: () => `teacher-${++tokenIndex}`
+  });
+  const first = store.createRoom([event("first-generation")]);
+
+  now += 6 * HOUR;
+  assert.throws(() => store.getSnapshot(first.code), /찾을 수 없거나 만료된 방/);
+  const replacement = store.createRoomWithExpiry([event("second-generation")]);
+
+  assert.deepEqual(replacement.expiredCodes, [first.code]);
+  assert.equal(replacement.session.code, first.code);
+  assert.deepEqual(replacement.session.events.map((candidate) => candidate.id), ["second-generation"]);
+
+  now += 6 * HOUR;
+  assert.throws(() => store.getSnapshot(first.code), /찾을 수 없거나 만료된 방/);
+  const directReplacement = store.createRoom([event("third-generation")]);
+  assert.equal(directReplacement.code, first.code);
+  assert.deepEqual(directReplacement.events.map((candidate) => candidate.id), ["third-generation"]);
+});
+
 test("rejects malformed, duplicate-ID, and oversized event data without changing the room", () => {
   const store = new RoomStore({ codeGenerator: () => "SAFE23" });
   assert.throws(() => store.createRoom([event("duplicate"), event("duplicate")]), /중복된 사건 ID/);
@@ -433,6 +458,101 @@ test("teacher socket close at the exact expiry boundary closes every room connec
   assert.equal(server.connectionCount, 0);
   assert.throws(() => roomStore.getSnapshot(teacherSession.session.code), /찾을 수 없거나 만료된 방/);
   await resolvesWithin(server.stop(), 1_000, "Expected server.stop() to finish after expiry cleanup.");
+});
+
+test("pre-join leave-room is closed normally by the server", async (t) => {
+  const server = createCollaborationServer({ port: 0 });
+  await server.start();
+  const socket = await connect(`ws://127.0.0.1:${server.port}`);
+  t.after(async () => {
+    socket.terminate();
+    await server.stop();
+  });
+  assert.equal(server.connectionCount, 1);
+  const closed = waitForCloseEvent(socket);
+
+  socket.send(JSON.stringify({ type: "leave-room" }));
+
+  const close = await closed;
+  assert.equal(close.code, 1000);
+  assert.equal(close.reason, "left-room");
+  assert.equal(socket.readyState, WebSocket.CLOSED);
+  assert.equal(server.connectionCount, 0);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() after pre-join leave.");
+});
+
+test("malformed JSON followed by leave-room is closed normally by the server", async (t) => {
+  const server = createCollaborationServer({ port: 0 });
+  await server.start();
+  const socket = await connect(`ws://127.0.0.1:${server.port}`);
+  const messages = createMessageQueue(socket);
+  t.after(async () => {
+    socket.terminate();
+    await server.stop();
+  });
+
+  socket.send("{malformed");
+  assert.match((await messages.take((message) => message.type === "error")).message, /올바르지 않은 협업 요청/);
+  const closed = waitForCloseEvent(socket);
+
+  socket.send(JSON.stringify({ type: "leave-room" }));
+
+  const close = await closed;
+  assert.equal(close.code, 1000);
+  assert.equal(close.reason, "left-room");
+  assert.equal(socket.readyState, WebSocket.CLOSED);
+  assert.equal(server.connectionCount, 0);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() after malformed pre-join leave.");
+});
+
+test("server closes expired room sockets before reusing their code during creation", async (t) => {
+  let now = 40 * HOUR;
+  const roomStore = new RoomStore({ now: () => now, codeGenerator: () => "RC23DE" });
+  const server = createCollaborationServer({ port: 0, roomStore, expiryCheckIntervalMs: 60_000 });
+  await server.start();
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) {
+      socket.terminate();
+    }
+    await server.stop();
+  });
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+
+  const teacher = await connect(endpoint);
+  sockets.push(teacher);
+  const teacherMessages = createMessageQueue(teacher);
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("old-room")] }));
+  const firstSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  sockets.push(student);
+  const studentMessages = createMessageQueue(student);
+  student.send(JSON.stringify({ type: "join-room", code: firstSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
+  const teacherClosed = waitForClose(teacher);
+  const studentClosed = waitForClose(student);
+
+  const replacementTeacher = await connect(endpoint);
+  sockets.push(replacementTeacher);
+  const replacementMessages = createMessageQueue(replacementTeacher);
+  now += 6 * HOUR;
+  replacementTeacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("new-room")] }));
+
+  assert.equal((await teacherMessages.take((message) => message.type === "room-ended")).type, "room-ended");
+  assert.equal((await studentMessages.take((message) => message.type === "room-ended")).type, "room-ended");
+  await Promise.all([teacherClosed, studentClosed]);
+  const replacementSession = await replacementMessages.take((message) => message.type === "room-session");
+  assert.equal(replacementSession.session.code, firstSession.session.code);
+  assert.deepEqual(replacementSession.session.events.map((candidate) => candidate.id), ["new-room"]);
+  assert.equal(server.connectionCount, 1);
+
+  const replacementClosed = waitForClose(replacementTeacher);
+  replacementTeacher.send(JSON.stringify({ type: "end-room" }));
+  await replacementClosed;
+  assert.equal(server.connectionCount, 0);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() after creation-path code reuse.");
 });
 
 test("student exit keeps a real WebSocket room alive while teacher exit ends it", async (t) => {

@@ -67,11 +67,14 @@ export function createCollaborationServer({
   };
 
   function handleMessage(context, data) {
-    expireRoomsAndCloseConnections();
-    if (!connections.has(context.socket)) {
-      return;
-    }
     const message = parseMessage(data);
+    const creationOwnsExpiry = message?.type === "create-room" && !context.session;
+    if (!creationOwnsExpiry) {
+      expireRoomsAndCloseConnections();
+      if (!connections.has(context.socket)) {
+        return;
+      }
+    }
     if (!message) {
       send(context.socket, { type: "error", message: "올바르지 않은 협업 요청입니다." });
       return;
@@ -83,7 +86,14 @@ export function createCollaborationServer({
           send(context.socket, { type: "error", message: "이미 협업방에 참여 중입니다." });
           return;
         }
-        context.session = roomStore.createRoom(message.initialEvents);
+        const creation = roomStore.createRoomWithExpiry(message.initialEvents);
+        for (const code of creation.expiredCodes) {
+          closeRoomConnections(code);
+        }
+        if (!connections.has(context.socket)) {
+          return;
+        }
+        context.session = creation.session;
         send(context.socket, { type: "room-session", session: publicSession(context.session) });
         return;
       }
@@ -142,7 +152,7 @@ export function createCollaborationServer({
       return;
     }
     if (!context.session) {
-      connections.delete(context.socket);
+      finalizeConnectionLeave(context, closeSocket);
       return;
     }
     const { code } = context.session;
@@ -159,6 +169,10 @@ export function createCollaborationServer({
     } catch {
       // The teacher may already have ended this ephemeral room.
     }
+    finalizeConnectionLeave(context, closeSocket);
+  }
+
+  function finalizeConnectionLeave(context, closeSocket) {
     context.session = null;
     if (closeSocket && context.socket.readyState === context.socket.OPEN) {
       context.socket.close(1000, "left-room");
