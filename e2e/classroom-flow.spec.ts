@@ -1,6 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 
-function captureUnexpectedConsoleErrors(page: Page, allowed: RegExp[] = []): () => void {
+const BROKEN_IMAGE_URL = "https://images.example.test/broken-history.png";
+const EXPECTED_BROKEN_IMAGE_404 = {
+  url: BROKEN_IMAGE_URL,
+  message: /Failed to load resource.*404/i
+};
+
+type ExpectedConsoleError = {
+  url: string;
+  message: RegExp;
+};
+
+function captureUnexpectedConsoleErrors(page: Page, allowed: readonly ExpectedConsoleError[] = []): () => void {
   const messages: string[] = [];
   page.on("console", (message) => {
     if (message.type() !== "error") {
@@ -8,8 +19,12 @@ function captureUnexpectedConsoleErrors(page: Page, allowed: RegExp[] = []): () 
     }
 
     const text = message.text();
-    if (!allowed.some((pattern) => pattern.test(text))) {
-      messages.push(text);
+    const locationUrl = message.location().url;
+    const isAllowed = allowed.some(
+      (expectedError) => expectedError.url === locationUrl && expectedError.message.test(text)
+    );
+    if (!isAllowed) {
+      messages.push(locationUrl ? `${text} (${locationUrl})` : text);
     }
   });
   page.on("pageerror", (error) => messages.push(error.message));
@@ -104,22 +119,35 @@ test("filters and year-gap labels remain usable on desktop and mobile", async ({
   assertConsoleClean();
 });
 
+test("broken-image allowance rejects an unrelated 404 console error", async ({ page }) => {
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page, [EXPECTED_BROKEN_IMAGE_404]);
+
+  await page.goto("/");
+  await page.evaluate(() => console.error("Failed to load resource: unrelated request returned 404"));
+
+  expect(assertConsoleClean).toThrow(/Failed to load resource/);
+});
+
 test("broken remote images fall back to the history badge", async ({ page }) => {
-  const assertConsoleClean = captureUnexpectedConsoleErrors(page, [/Failed to load resource.*404/i]);
-  await page.route("https://images.example.test/broken-history.png", (route) =>
-    route.fulfill({ status: 404, contentType: "image/png", body: "" })
-  );
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page, [EXPECTED_BROKEN_IMAGE_404]);
+  let imageRequestCount = 0;
+  await page.route(BROKEN_IMAGE_URL, async (route) => {
+    expect(route.request().url()).toBe(BROKEN_IMAGE_URL);
+    imageRequestCount += 1;
+    await route.fulfill({ status: 404, contentType: "image/png", body: "" });
+  });
 
   await page.goto("/");
   await addEvent(page, {
     year: 1640,
     title: "원격 이미지 실패 사건",
     description: "불러오지 못한 원격 이미지는 역사 배지로 바뀌어야 합니다.",
-    imageUrl: "https://images.example.test/broken-history.png"
+    imageUrl: BROKEN_IMAGE_URL
   });
   await page.getByRole("button", { name: /원격 이미지 실패 사건/ }).click();
 
   await expect(page.locator(".detail-media .detail-badge")).toBeVisible();
+  expect(imageRequestCount).toBeGreaterThan(0);
   await expectNoHorizontalOverflow(page);
   assertConsoleClean();
 });
@@ -132,11 +160,26 @@ test("update history opens, lists dated releases, and restores focus", async ({ 
   await trigger.click();
 
   const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
+  const closeButton = dialog.getByRole("button", { name: "업데이트 내역 닫기" });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("time")).toHaveText(["2026-07-12", "2026-05-05", "2026-04-20"]);
+  await expect(closeButton).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(closeButton).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(closeButton).toBeFocused();
   await expectNoHorizontalOverflow(page);
 
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(closeButton).toBeFocused();
+  await closeButton.click();
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
   assertConsoleClean();

@@ -1,10 +1,51 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 import { APP_UPDATES } from "../data/appUpdates";
+
+const FOCUSABLE_CONTROL_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[contenteditable='true']",
+  "[tabindex]:not([tabindex='-1'])"
+].join(",");
 
 type UpdateHistoryProps = {
   isOpen: boolean;
   onRequestClose: () => void;
 };
+
+function keepTabFocusInsideDialog(event: KeyboardEvent<HTMLDialogElement>) {
+  if (event.key !== "Tab") {
+    return;
+  }
+
+  const dialog = event.currentTarget;
+  const controls = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR)).filter(
+    (element) => !element.closest("[hidden], [inert], [aria-hidden='true']")
+  );
+
+  if (controls.length === 0) {
+    event.preventDefault();
+    dialog.focus();
+    return;
+  }
+
+  const firstControl = controls[0];
+  const lastControl = controls[controls.length - 1];
+  const activeElement = document.activeElement;
+  const shouldWrap =
+    controls.length === 1 ||
+    (event.shiftKey
+      ? activeElement === firstControl || !dialog.contains(activeElement)
+      : activeElement === lastControl || !dialog.contains(activeElement));
+
+  if (shouldWrap) {
+    event.preventDefault();
+    (event.shiftKey ? lastControl : firstControl).focus();
+  }
+}
 
 export function UpdateHistory({ isOpen, onRequestClose }: UpdateHistoryProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -37,11 +78,13 @@ export function UpdateHistory({ isOpen, onRequestClose }: UpdateHistoryProps) {
       ref={dialogRef}
       className="update-history-dialog"
       aria-labelledby="update-history-heading"
+      tabIndex={-1}
       onCancel={(event) => {
         event.preventDefault();
         onRequestClose();
       }}
       onClose={onRequestClose}
+      onKeyDown={keepTabFocusInsideDialog}
     >
       <div className="update-history-dialog-content">
         <div className="update-history-dialog-heading">

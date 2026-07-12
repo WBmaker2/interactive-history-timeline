@@ -187,6 +187,25 @@ describe("App", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("keeps Tab and Shift+Tab focus inside the update history dialog", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "업데이트 내역" }));
+
+    const dialog = screen.getByRole("dialog", { name: "업데이트 내역" });
+    const closeButton = within(dialog).getByRole("button", { name: "업데이트 내역 닫기" });
+    expect(closeButton).toHaveFocus();
+
+    await user.tab();
+    expect(closeButton).toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+
+    await user.tab({ shift: true });
+    expect(closeButton).toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
   it("shows Korean teacher-room controls and accurately labels the same-browser demo transport", async () => {
     const user = userEvent.setup();
     render(<App />);
