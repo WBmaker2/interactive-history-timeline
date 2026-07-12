@@ -233,6 +233,9 @@ export function createCollaborationServer({
 }
 
 function operationRejectionMessage(reason) {
+  if (reason === "reserved-event-id") {
+    return "기본 사건 ID는 협업 사건에 사용할 수 없습니다. 최신 연표로 되돌렸습니다.";
+  }
   if (reason === "malformed-event") {
     return "사건 데이터 형식이 올바르지 않아 변경을 적용하지 못했습니다. 최신 연표로 되돌렸습니다.";
   }

@@ -1,8 +1,10 @@
 import type { EventOperation, RoomSession, ServerMessage } from "./protocol";
 import {
+  COLLABORATION_SERVER_PROTOCOL_ERROR,
   isRoomCode,
   normalizeRoomCode,
   sanitizeEventOperation,
+  sanitizeInboundServerMessage,
   sanitizeRoomEvents
 } from "./protocol";
 import type { CollaborationTransport } from "./transport";
@@ -109,38 +111,81 @@ export function createWebSocketTransport(endpoint: string, options: WebSocketTra
 
   function receiveMessage(event: Event) {
     const data = (event as MessageEvent).data;
-    let message: ServerMessage;
+    let value: unknown;
     try {
-      message = JSON.parse(typeof data === "string" ? data : String(data)) as ServerMessage;
+      value = JSON.parse(typeof data === "string" ? data : String(data));
     } catch {
-      emit({ type: "error", message: "협업 서버 응답을 읽지 못했습니다." });
+      handleProtocolError(COLLABORATION_SERVER_PROTOCOL_ERROR);
       return;
     }
 
+    const result = sanitizeInboundServerMessage(value);
+    if (!result.ok) {
+      handleProtocolError(result.message);
+      return;
+    }
+    const message = result.value;
+
     if (message.type === "room-session") {
+      if (!pendingRequest || roomSession) {
+        handleProtocolError(COLLABORATION_SERVER_PROTOCOL_ERROR);
+        return;
+      }
       roomSession = message.session;
       const pending = pendingRequest;
       pendingRequest = null;
-      pending?.resolve(message.session);
+      pending.resolve(message.session);
+      emit(message);
+      return;
     }
-    if (message.type === "snapshot" && roomSession) {
+    if (message.type === "snapshot") {
+      if (!roomSession) {
+        handleProtocolError(COLLABORATION_SERVER_PROTOCOL_ERROR);
+        return;
+      }
       roomSession = { ...roomSession, events: message.events, presence: message.presence };
+      emit(message);
+      return;
     }
-    if (message.type === "presence" && roomSession) {
+    if (message.type === "presence") {
+      if (!roomSession) {
+        handleProtocolError(COLLABORATION_SERVER_PROTOCOL_ERROR);
+        return;
+      }
       roomSession = { ...roomSession, presence: message.presence };
+      emit(message);
+      return;
     }
     if (message.type === "room-ended") {
       intentionallyClosed = true;
       roomSession = null;
+      emit(message);
+      return;
     }
-    if (message.type === "error" && pendingRequest) {
-      const pending = pendingRequest;
-      pendingRequest = null;
-      pending.reject(new Error(message.message));
-      socket?.close();
-      socket = null;
+    if (message.type === "error") {
+      emit(message);
+      if (pendingRequest) {
+        rejectPendingAndClose(message.message);
+      }
     }
-    emit(message);
+  }
+
+  function handleProtocolError(message: string) {
+    emit({ type: "error", message });
+    if (pendingRequest) {
+      rejectPendingAndClose(message);
+    }
+  }
+
+  function rejectPendingAndClose(message: string) {
+    const pending = pendingRequest;
+    pendingRequest = null;
+    intentionallyClosed = true;
+    pending?.reject(new Error(message));
+    const socketToClose = socket;
+    socket = null;
+    roomSession = null;
+    socketToClose?.close();
   }
 
   function handleSocketError() {

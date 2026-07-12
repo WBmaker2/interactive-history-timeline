@@ -10,6 +10,7 @@ import { CollaborationPanel } from "../components/CollaborationPanel";
 import { isRoomCode, validateRoomEvents, type EventOperation, type RoomSession, type ServerMessage } from "./protocol";
 import type { CollaborationTransport } from "./transport";
 import type { UserTimelineEvent } from "../types";
+import { defaultEvents } from "../data/defaultEvents";
 
 class TestBroadcastChannel {
   static channels = new Map<string, Set<TestBroadcastChannel>>();
@@ -83,6 +84,12 @@ function createLimitEvents(count: number): UserTimelineEvent[] {
 }
 
 describe("collaboration policy", () => {
+  it.each(defaultEvents.map((event) => [event.id]))("rejects reserved default event ID %s", (eventId) => {
+    expect(validateRoomEvents([{ ...firstEvent, id: eventId }])).toBe(
+      "기본 사건 ID는 협업 사건에 사용할 수 없습니다."
+    );
+  });
+
   it.each(["jpeg", "png", "webp"] as const)("accepts a valid %s raster data URL", (imageType) => {
     expect(
       validateRoomEvents([
@@ -111,6 +118,19 @@ describe("collaboration policy", () => {
 
 describe("Broadcast collaboration transport", () => {
   afterEach(() => TestBroadcastChannel.reset());
+
+  it("rejects reserved IDs in initial room events", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23RS"
+    });
+
+    await expect(teacher.createRoom([{ ...firstEvent, id: "joseon-founded" }])).rejects.toThrow(
+      "기본 사건 ID는 협업 사건에 사용할 수 없습니다."
+    );
+    expect(TestBroadcastChannel.channels.size).toBe(0);
+  });
 
   it("creates a six-character room, gives joiners a snapshot, sends presence, and cleans up", async () => {
     const teacher = createBroadcastTransport({
@@ -370,6 +390,53 @@ describe("Broadcast collaboration transport", () => {
     teacher.leave();
   });
 
+  it("rejects a reserved-ID upsert and returns the authoritative snapshot to its origin", async () => {
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "teacher-client",
+      codeGenerator: () => "BC23RK"
+    });
+    const teacherSession = await teacher.createRoom([firstEvent]);
+    const student = createBroadcastTransport({
+      BroadcastChannel: TestBroadcastChannel,
+      clientId: "student-client",
+      joinTimeoutMs: 100
+    });
+    const studentMessages: ServerMessage[] = [];
+    student.subscribe((message) => studentMessages.push(message));
+    await student.joinRoom(teacherSession.code);
+    studentMessages.length = 0;
+
+    const rogue = new TestBroadcastChannel(`history-timeline-room:${teacherSession.code}`);
+    rogue.postMessage({
+      type: "event-operation",
+      senderId: "student-client",
+      operation: {
+        type: "event-upsert",
+        opId: "reserved-incoming",
+        clientId: "student-client",
+        updatedAt: 100,
+        event: { ...firstEvent, id: "joseon-founded", title: "충돌 사건" }
+      }
+    });
+    await flushBroadcast();
+
+    expect(studentMessages[0]).toEqual({ type: "snapshot", presence: 2, events: [firstEvent] });
+    expect(studentMessages[1]).toEqual(
+      expect.objectContaining({
+        type: "error",
+        message: expect.stringMatching(/기본 사건 ID.*최신 연표/)
+      })
+    );
+    const snapshots = studentMessages.filter(
+      (message): message is Extract<ServerMessage, { type: "snapshot" }> => message.type === "snapshot"
+    );
+    expect(snapshots.every((snapshot) => snapshot.events.every((event) => event.id !== "joseon-founded"))).toBe(true);
+    rogue.close();
+    student.leave();
+    teacher.leave();
+  });
+
   it("rejects the 201st active event and restores the origin to 200 events", async () => {
     const initialEvents = createLimitEvents(200);
     const teacher = createBroadcastTransport({
@@ -484,7 +551,7 @@ class TestWebSocket {
     this.emit("close");
   }
 
-  receive(message: ServerMessage) {
+  receive(message: unknown) {
     this.emit("message", { data: JSON.stringify(message) } as MessageEvent);
   }
 
@@ -614,11 +681,116 @@ describe("WebSocket collaboration transport", () => {
     expect(socket.sent.map((message) => JSON.parse(message).type)).not.toContain("event-operation");
     transport.leave();
   });
+
+  it("rejects and closes a pending connection after a malformed room session", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.joinRoom("WS23PG");
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+
+    socket.receive({
+      type: "room-session",
+      session: { code: "bad", role: "owner", presence: 0, events: "not-an-event-list", teacherToken: 42 }
+    });
+
+    await expect(roomPromise).rejects.toThrow(/협업 서버 응답 형식/);
+    expect(socket.readyState).toBe(3);
+  });
+
+  it("accepts sanitized valid server messages", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.joinRoom("WS23VL");
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+    socket.receive({
+      type: "room-session",
+      session: { code: "WS23VL", role: "student", presence: 2, events: [{ ...firstEvent, studentName: "제거" }] }
+    });
+    const session = await roomPromise;
+    expect(session.events[0]).not.toHaveProperty("studentName");
+
+    const received: ServerMessage[] = [];
+    transport.subscribe((message) => received.push(message));
+    socket.receive({
+      type: "snapshot",
+      presence: 3,
+      events: [{ ...firstEvent, title: "검증된 서버 사건", studentName: "제거" }]
+    });
+    socket.receive({ type: "presence", presence: 4 });
+    socket.receive({ type: "error", message: "서버 안내" });
+
+    expect(received).toEqual([
+      { type: "snapshot", presence: 3, events: [{ ...firstEvent, title: "검증된 서버 사건" }] },
+      { type: "presence", presence: 4 },
+      { type: "error", message: "서버 안내" }
+    ]);
+    transport.leave();
+  });
+
+  it("rejects malformed connected messages without replacing the last valid snapshot", async () => {
+    const transport = createWebSocketTransport("ws://127.0.0.1:8787", { WebSocket: TestWebSocket });
+    const roomPromise = transport.joinRoom("WS23KV");
+    await nextMicrotask();
+    const socket = TestWebSocket.instances[0];
+    socket.receive({
+      type: "room-session",
+      session: { code: "WS23KV", role: "student", presence: 2, events: [firstEvent] }
+    });
+    await roomPromise;
+    const received: ServerMessage[] = [];
+    transport.subscribe((message) => received.push(message));
+
+    socket.receive({
+      type: "snapshot",
+      presence: 3,
+      events: [{ ...firstEvent, title: "마지막 정상 사건" }]
+    });
+    socket.receive({
+      type: "snapshot",
+      presence: 99,
+      events: [{ ...firstEvent, title: "가".repeat(81) }]
+    });
+    socket.receive({
+      type: "snapshot",
+      presence: 99,
+      events: [{ ...firstEvent, id: "joseon-founded", title: "예약 ID 사건" }]
+    });
+    socket.receive({ type: "presence", presence: 0 });
+    socket.receive({ type: "unknown-server-message", value: true });
+
+    expect(received.filter((message) => message.type === "error")).toHaveLength(4);
+    expect(received.filter((message) => message.type === "error")).toEqual(
+      Array.from({ length: 4 }, () => ({
+        type: "error",
+        message: expect.stringMatching(/협업 서버 응답 형식/)
+      }))
+    );
+    expect(received.some((message) => message.type === "presence" && message.presence === 0)).toBe(false);
+
+    transport.publish({
+      type: "event-upsert",
+      opId: "invalid-after-server-message",
+      clientId: "student-client",
+      updatedAt: 100,
+      event: { ...firstEvent, title: "가".repeat(81) }
+    });
+    const latestSnapshot = [...received]
+      .reverse()
+      .find((message): message is Extract<ServerMessage, { type: "snapshot" }> => message.type === "snapshot");
+    expect(latestSnapshot).toEqual({
+      type: "snapshot",
+      presence: 3,
+      events: [{ ...firstEvent, title: "마지막 정상 사건" }]
+    });
+    expect(socket.readyState).toBe(1);
+    transport.leave();
+  });
 });
 
 class TestTransport implements CollaborationTransport {
   readonly published: EventOperation[] = [];
   joinCalls = 0;
+  emitSessionDuringJoin = false;
   private listener: ((message: ServerMessage) => void) | null = null;
   private readonly session: RoomSession = {
     code: "HK23AB",
@@ -634,6 +806,9 @@ class TestTransport implements CollaborationTransport {
 
   async joinRoom(): Promise<RoomSession> {
     this.joinCalls += 1;
+    if (this.emitSessionDuringJoin) {
+      this.emit({ type: "room-session", session: this.session });
+    }
     return this.session;
   }
 
@@ -660,19 +835,22 @@ class TestTransport implements CollaborationTransport {
 function CollaborationHarness({
   transport,
   confirmReplace = () => true,
-  transportFactory
+  transportFactory,
+  onInitialRoomReplace
 }: {
   transport: TestTransport;
   confirmReplace?: () => boolean;
   transportFactory?: () => CollaborationTransport;
+  onInitialRoomReplace?: (events: UserTimelineEvent[]) => void;
 }) {
   const [events, setEvents] = useState<UserTimelineEvent[]>([firstEvent]);
   const collaboration = useCollaboration({
     userEvents: events,
     setUserEvents: setEvents,
     transportFactory: transportFactory ?? (() => transport),
-    confirmReplace
-  });
+    confirmReplace,
+    onInitialRoomReplace
+  } as Parameters<typeof useCollaboration>[0]);
 
   return createElement(
     "div",
@@ -738,6 +916,19 @@ describe("useCollaboration", () => {
 
     expect(confirmReplace).toHaveBeenCalledOnce();
     expect(transport.joinCalls).toBe(0);
+  });
+
+  it("notifies exactly once when an initial join replaces local events", async () => {
+    const user = userEvent.setup();
+    const transport = new TestTransport();
+    transport.emitSessionDuringJoin = true;
+    const onInitialRoomReplace = vi.fn();
+    render(createElement(CollaborationHarness, { transport, onInitialRoomReplace }));
+
+    await user.click(screen.getByRole("button", { name: "join room" }));
+
+    await waitFor(() => expect(onInitialRoomReplace).toHaveBeenCalledOnce());
+    expect(onInitialRoomReplace).toHaveBeenCalledWith([firstEvent]);
   });
 
   it("reports a transport setup failure instead of leaving the room connection pending", async () => {

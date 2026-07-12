@@ -1,10 +1,11 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { EventImage } from "./components/EventImage";
 import { ROOM_CODE_LENGTH } from "./collaboration/protocol";
+import { createBroadcastTransport } from "./collaboration/broadcastTransport";
 import { defaultEvents } from "./data/defaultEvents";
 import { APP_UPDATES } from "./data/appUpdates";
 import { compressImageFile } from "./lib/imageProcessing";
@@ -19,6 +20,61 @@ vi.mock("./lib/imageProcessing", async (importOriginal) => {
 
 const TEACHER_GUIDE_URL =
   "https://github.com/WBmaker2/interactive-history-timeline/blob/main/docs/teacher/classroom-activity-guide.md";
+
+class AppTestBroadcastChannel {
+  static channels = new Map<string, Set<AppTestBroadcastChannel>>();
+  private readonly listeners = new Set<(event: MessageEvent) => void>();
+  private closed = false;
+
+  constructor(readonly name: string) {
+    const peers = AppTestBroadcastChannel.channels.get(name) ?? new Set<AppTestBroadcastChannel>();
+    peers.add(this);
+    AppTestBroadcastChannel.channels.set(name, peers);
+  }
+
+  addEventListener(type: "message", listener: (event: MessageEvent) => void) {
+    if (type === "message") {
+      this.listeners.add(listener);
+    }
+  }
+
+  removeEventListener(type: "message", listener: (event: MessageEvent) => void) {
+    if (type === "message") {
+      this.listeners.delete(listener);
+    }
+  }
+
+  postMessage(data: unknown) {
+    for (const peer of AppTestBroadcastChannel.channels.get(this.name) ?? []) {
+      if (peer !== this && !peer.closed) {
+        queueMicrotask(() => peer.listeners.forEach((listener) => listener({ data } as MessageEvent)));
+      }
+    }
+  }
+
+  close() {
+    this.closed = true;
+    const peers = AppTestBroadcastChannel.channels.get(this.name);
+    peers?.delete(this);
+    if (peers?.size === 0) {
+      AppTestBroadcastChannel.channels.delete(this.name);
+    }
+  }
+
+  static reset() {
+    AppTestBroadcastChannel.channels.clear();
+  }
+}
+
+const originalBroadcastChannel = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel");
+
+async function flushAppBroadcast() {
+  await act(async () => {
+    for (let index = 0; index < 6; index += 1) {
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+    }
+  });
+}
 
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -107,6 +163,21 @@ describe("App", () => {
     ensureDialogApi();
     vi.restoreAllMocks();
     vi.mocked(compressImageFile).mockReset();
+    AppTestBroadcastChannel.reset();
+    Object.defineProperty(globalThis, "BroadcastChannel", {
+      configurable: true,
+      value: AppTestBroadcastChannel as unknown as typeof BroadcastChannel
+    });
+  });
+
+  afterEach(() => AppTestBroadcastChannel.reset());
+
+  afterAll(() => {
+    if (originalBroadcastChannel) {
+      Object.defineProperty(globalThis, "BroadcastChannel", originalBroadcastChannel);
+    } else {
+      Reflect.deleteProperty(globalThis, "BroadcastChannel");
+    }
   });
 
   it("renders default Joseon history events", () => {
@@ -127,7 +198,7 @@ describe("App", () => {
     expect(guideLink).toHaveAttribute("rel", "noreferrer");
   });
 
-  it("opens the update history dialog with the three dated releases in newest-first order", async () => {
+  it("opens the update history dialog with the four dated releases in newest-first order", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -138,10 +209,17 @@ describe("App", () => {
     expect(within(dialog).getByRole("heading", { name: "업데이트 내역" })).toBeInTheDocument();
     expect(within(dialog).getAllByRole("time").map((time) => time.getAttribute("datetime"))).toEqual([
       "2026-07-12",
+      "2026-07-12",
       "2026-05-05",
       "2026-04-20"
     ]);
     expect(APP_UPDATES).toEqual([
+      {
+        date: "2026-07-12",
+        kind: "개선",
+        title: "통합 데이터·협업 안정화",
+        details: ["기본 사건 ID 보호", "사라진 사건 편집 자동 취소", "WebSocket 응답 검증"]
+      },
       {
         date: "2026-07-12",
         kind: "개선",
@@ -236,6 +314,143 @@ describe("App", () => {
     await user.type(screen.getByLabelText("참여 코드"), "ab10io23cd");
     expect(screen.getByLabelText("참여 코드")).toHaveValue("AB23CD");
     expect(screen.getByRole("button", { name: "참여" })).toBeEnabled();
+  });
+
+  it("keeps reserved Broadcast IDs out of App state and avoids duplicate default keys", async () => {
+    const user = userEvent.setup();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<App />);
+
+    await user.click(screen.getByText("교사 도구"));
+    await user.click(screen.getByRole("button", { name: "방 만들기" }));
+    const roomCode = screen.getByText("방 코드", { selector: "span" }).parentElement?.querySelector("strong")?.textContent;
+    expect(roomCode).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+
+    const rogue = new AppTestBroadcastChannel(`history-timeline-room:${roomCode}`);
+    rogue.postMessage({
+      type: "event-operation",
+      senderId: "older-client",
+      operation: {
+        type: "event-upsert",
+        opId: "reserved-app-upsert",
+        clientId: "older-client",
+        updatedAt: 100,
+        event: {
+          id: "joseon-founded",
+          year: 1450,
+          title: "기본 ID 충돌 사건",
+          description: "이 사건은 App 상태에 들어오면 안 됩니다.",
+          source: "user"
+        }
+      }
+    });
+    await flushAppBroadcast();
+
+    expect(screen.getAllByRole("button", { name: /조선 건국/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /기본 ID 충돌 사건/ })).not.toBeInTheDocument();
+    expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/same key|duplicate key/i);
+    rogue.close();
+  });
+
+  it("resets filtered editing state once when joining a replacing room", async () => {
+    const user = userEvent.setup();
+    const localEvent = {
+      id: "local-editing",
+      year: 1450,
+      title: "교체 전 편집 사건",
+      description: "방 참여 전에 편집하던 사건입니다.",
+      source: "user" as const
+    };
+    const roomEvent = {
+      id: "room-event",
+      year: 1451,
+      title: "협업방 사건",
+      description: "방 참여 뒤 선택하고 보여 줄 사건입니다.",
+      source: "user" as const
+    };
+    localStorage.setItem(USER_EVENTS_STORAGE_KEY, JSON.stringify({ version: 2, events: [localEvent] }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const teacher = createBroadcastTransport({
+      BroadcastChannel: AppTestBroadcastChannel,
+      clientId: "app-room-teacher",
+      codeGenerator: () => "AP23JN"
+    });
+    await teacher.createRoom([roomEvent]);
+    const { unmount } = render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /교체 전 편집 사건/ }));
+    await user.click(screen.getByRole("button", { name: "사건 수정" }));
+    await user.clear(screen.getByLabelText("사건 이름"));
+    await user.type(screen.getByLabelText("사건 이름"), "저장되면 안 되는 편집값");
+    await user.type(screen.getByLabelText("사건 검색"), "없는 사건");
+    await user.selectOptions(screen.getByLabelText("연표 카테고리"), "전쟁");
+    await user.click(screen.getByText("교사 도구"));
+    await user.type(screen.getByLabelText("참여 코드"), "AP23JN");
+    await user.click(screen.getByRole("button", { name: "참여" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "협업방 연표로 바뀌어 편집 중인 사건을 취소했습니다."
+    );
+    expect(screen.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("사건 검색")).toHaveValue("");
+    expect(screen.getByLabelText("연표 카테고리")).toHaveValue("");
+    expect(screen.getByRole("heading", { name: "새 사건 추가" })).toBeInTheDocument();
+    expect(screen.getByLabelText("사건 이름")).toHaveValue("");
+    const roomCard = screen.getByRole("button", { name: /협업방 사건/ });
+    await waitFor(() => expect(roomCard).toHaveFocus());
+    expect(screen.queryByRole("button", { name: /교체 전 편집 사건/ })).not.toBeInTheDocument();
+
+    unmount();
+    teacher.leave();
+  });
+
+  it("cancels a connected edit when a remote participant deletes that event", async () => {
+    const user = userEvent.setup();
+    const localEvent = {
+      id: "remote-delete-editing",
+      year: 1450,
+      title: "원격 삭제 예정 사건",
+      description: "편집 도중 다른 참여자가 삭제합니다.",
+      source: "user" as const
+    };
+    localStorage.setItem(USER_EVENTS_STORAGE_KEY, JSON.stringify({ version: 2, events: [localEvent] }));
+    render(<App />);
+
+    await user.click(screen.getByText("교사 도구"));
+    await user.click(screen.getByRole("button", { name: "방 만들기" }));
+    const roomCode = screen.getByText("방 코드", { selector: "span" }).parentElement?.querySelector("strong")?.textContent;
+    expect(roomCode).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+    await user.click(screen.getByRole("button", { name: /원격 삭제 예정 사건/ }));
+    await user.click(screen.getByRole("button", { name: "사건 수정" }));
+    await user.clear(screen.getByLabelText("사건 이름"));
+    await user.type(screen.getByLabelText("사건 이름"), "삭제 뒤 저장되면 안 되는 값");
+
+    const rogue = new AppTestBroadcastChannel(`history-timeline-room:${roomCode}`);
+    rogue.postMessage({
+      type: "event-operation",
+      senderId: "remote-participant",
+      operation: {
+        type: "event-delete",
+        opId: "remote-delete",
+        clientId: "remote-participant",
+        updatedAt: 100,
+        eventId: localEvent.id
+      }
+    });
+    await flushAppBroadcast();
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "편집하던 사건이 협업 연표에서 없어져 편집을 취소했습니다."
+    );
+    expect(screen.getByRole("heading", { name: "새 사건 추가" })).toBeInTheDocument();
+    expect(screen.getByLabelText("사건 이름")).toHaveValue("");
+    expect(screen.queryByRole("button", { name: /원격 삭제 예정 사건/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "사건 추가" }));
+    expect(within(screen.getByRole("form", { name: "역사 사건 추가" })).getByRole("alert")).toHaveTextContent(
+      /1300년부터 1700년 사이/
+    );
+    expect(screen.queryByText(/사건을 수정했습니다/)).not.toBeInTheDocument();
+    rogue.close();
   });
 
   it("uses import-compatible maximum lengths on event fields", () => {

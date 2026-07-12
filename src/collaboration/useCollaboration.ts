@@ -7,6 +7,7 @@ type CollaborationOptions = {
   userEvents: UserTimelineEvent[];
   setUserEvents: Dispatch<SetStateAction<UserTimelineEvent[]>>;
   onPersistenceRequest?: () => void;
+  onInitialRoomReplace?: (events: UserTimelineEvent[]) => void;
   transportFactory?: () => CollaborationTransport;
   confirmReplace?: () => boolean;
 };
@@ -37,6 +38,7 @@ export function useCollaboration({
   userEvents,
   setUserEvents,
   onPersistenceRequest,
+  onInitialRoomReplace,
   transportFactory = createCollaborationTransport,
   confirmReplace = defaultConfirmReplace
 }: CollaborationOptions): CollaborationController {
@@ -50,6 +52,8 @@ export function useCollaboration({
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const onPersistenceRequestRef = useRef(onPersistenceRequest);
   onPersistenceRequestRef.current = onPersistenceRequest;
+  const onInitialRoomReplaceRef = useRef(onInitialRoomReplace);
+  onInitialRoomReplaceRef.current = onInitialRoomReplace;
 
   useEffect(() => {
     const previousEvents = previousEventsRef.current;
@@ -106,7 +110,7 @@ export function useCollaboration({
     try {
       const transport = attachTransport();
       const session = await transport.createRoom(userEvents);
-      activateSession(session, false);
+      activateSession(session, false, false);
       return true;
     } catch (error) {
       detachTransport(true);
@@ -127,7 +131,7 @@ export function useCollaboration({
     try {
       const transport = attachTransport();
       const session = await transport.joinRoom(code);
-      activateSession(session, true);
+      activateSession(session, true, true);
       return true;
     } catch (error) {
       detachTransport(true);
@@ -162,7 +166,7 @@ export function useCollaboration({
     }
   }
 
-  function activateSession(session: RoomSession, replaceEvents: boolean) {
+  function activateSession(session: RoomSession, replaceEvents: boolean, notifyInitialRoomReplace: boolean) {
     setState({
       roomCode: session.code,
       role: session.role,
@@ -172,6 +176,9 @@ export function useCollaboration({
     });
     if (replaceEvents) {
       applyRemoteSnapshot(session.events);
+      if (notifyInitialRoomReplace) {
+        onInitialRoomReplaceRef.current?.(cloneEvents(session.events));
+      }
     } else {
       previousEventsRef.current = cloneEvents(userEvents);
     }
@@ -179,7 +186,6 @@ export function useCollaboration({
 
   function handleServerMessage(message: ServerMessage) {
     if (message.type === "room-session") {
-      activateSession(message.session, true);
       return;
     }
     if (message.type === "snapshot") {

@@ -6,6 +6,7 @@ import {
   sanitizeEventOperation,
   sanitizeUserTimelineEvent
 } from "../shared/eventPolicy.mjs";
+import { isDefaultEventId } from "../shared/defaultEventIds.mjs";
 import { generateRoomCode, isRoomCode, normalizeRoomCode } from "../shared/roomCode.mjs";
 
 export const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -77,6 +78,10 @@ export class RoomStore {
     const room = this.#getActiveRoom(code);
     if (!room.members.has(session.memberId)) {
       return { accepted: false, reason: "unauthorized" };
+    }
+
+    if (isEventUpsert(operation) && isDefaultEventId(operation.event?.id)) {
+      return { accepted: false, reason: "reserved-event-id" };
     }
 
     if (isEventUpsert(operation) && !sanitizeUserTimelineEvent(operation.event).ok) {

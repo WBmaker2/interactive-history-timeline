@@ -1,12 +1,12 @@
 import type { ExportPayload, UserTimelineEvent, ViewMode } from "../types";
-import { defaultEvents } from "../data/defaultEvents";
+import { DEFAULT_EVENT_IDS as RESERVED_DEFAULT_EVENT_IDS } from "../../shared/defaultEventIds.mjs";
 import { isValidImageSource } from "./imageProcessing";
 import { isGroupColor } from "./timeline";
 import { EXPORT_SCHEMA_VERSION, normalizeTimelineEventIds, sortEvents } from "./timeline";
 
 export const USER_EVENTS_STORAGE_KEY = "historyTimeline:userEvents";
 export const VIEW_MODE_STORAGE_KEY = "historyTimeline:viewMode";
-const DEFAULT_EVENT_IDS = new Set(defaultEvents.map((event) => event.id));
+const DEFAULT_EVENT_IDS = new Set<string>(RESERVED_DEFAULT_EVENT_IDS);
 
 export type SaveResult =
   | { ok: true }

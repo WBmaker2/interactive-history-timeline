@@ -127,7 +127,7 @@ export function UpdateHistory({ isOpen, onRequestClose }: UpdateHistoryProps) {
 
         <ol className="update-history-list">
           {APP_UPDATES.map((update) => (
-            <li key={update.date}>
+            <li key={`${update.date}-${update.title}`}>
               <div className="update-history-meta">
                 <time dateTime={update.date}>{update.date}</time>
                 <span>{update.kind}</span>

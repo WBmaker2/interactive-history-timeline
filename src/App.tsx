@@ -15,12 +15,13 @@ import { filterTimelineEvents, type TimelineFilters } from "./lib/timelineView";
 import { buildExportPayload, loadSavedState, saveEvents, saveViewMode } from "./lib/storage";
 import { useCollaboration } from "./collaboration/useCollaboration";
 import type { EventInput, ExportPayload, UserTimelineEvent, ViewMode } from "./types";
+import { DEFAULT_EVENT_IDS as RESERVED_DEFAULT_EVENT_IDS } from "../shared/defaultEventIds.mjs";
 
 type ToolMessage = {
   tone: "success" | "neutral" | "error";
   text: string;
 };
-const DEFAULT_EVENT_IDS = new Set(defaultEvents.map((event) => event.id));
+const DEFAULT_EVENT_IDS = new Set<string>(RESERVED_DEFAULT_EVENT_IDS);
 const EMPTY_TIMELINE_FILTERS: TimelineFilters = { query: "", groupName: "", category: "" };
 
 export default function App() {
@@ -51,7 +52,8 @@ export default function App() {
   const collaboration = useCollaboration({
     userEvents,
     setUserEvents,
-    onPersistenceRequest: requestEventsSave
+    onPersistenceRequest: requestEventsSave,
+    onInitialRoomReplace: handleInitialRoomReplace
   });
 
   const events = useMemo(() => sortEvents([...defaultEvents, ...userEvents]), [userEvents]);
@@ -69,6 +71,20 @@ export default function App() {
       setSelectedEventId(defaultEvents[0]?.id ?? "");
     }
   }, [events, selectedEventId]);
+
+  useEffect(() => {
+    if (!editingEventId || userEvents.some((event) => event.id === editingEventId)) {
+      return;
+    }
+
+    setEditingEventId(null);
+    setFormError("");
+    setFormResetVersion((version) => version + 1);
+    setToolMessage({
+      tone: "neutral",
+      text: "편집하던 사건이 협업 연표에서 없어져 편집을 취소했습니다."
+    });
+  }, [editingEventId, userEvents]);
 
   useEffect(() => {
     if (!eventsSaveRequestedRef.current) {
@@ -116,6 +132,17 @@ export default function App() {
   }
 
   function handleSubmitEvent(input: EventInput): boolean {
+    if (editingEventId && !userEvents.some((event) => event.id === editingEventId)) {
+      setEditingEventId(null);
+      setFormError("");
+      setFormResetVersion((version) => version + 1);
+      setToolMessage({
+        tone: "neutral",
+        text: "편집하던 사건이 협업 연표에서 없어져 편집을 취소했습니다."
+      });
+      return false;
+    }
+
     const result = createUserEvent(input);
 
     if (!result.ok) {
@@ -171,6 +198,23 @@ export default function App() {
   function handleCancelEdit() {
     setEditingEventId(null);
     setFormError("");
+  }
+
+  function handleInitialRoomReplace(roomEvents: UserTimelineEvent[]) {
+    const wasEditing = editingEventId !== null;
+    setEditingEventId(null);
+    setFormError("");
+    setFormResetVersion((version) => version + 1);
+    setTimelineFilters(EMPTY_TIMELINE_FILTERS);
+    setSelectedEventId(roomEvents[0]?.id ?? defaultEvents[0]?.id ?? "");
+    setActiveWorkspaceTab("timeline");
+    setFocusTarget("timeline");
+    setToolMessage({
+      tone: "neutral",
+      text: wasEditing
+        ? "협업방 연표로 바뀌어 편집 중인 사건을 취소했습니다."
+        : "협업방 연표를 불러왔습니다."
+    });
   }
 
   function handleDelete(eventId: string) {

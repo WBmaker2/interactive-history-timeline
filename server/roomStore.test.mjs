@@ -145,6 +145,10 @@ test("direct room creation reports expiry and reuses a fixed expired code", () =
 
 test("rejects malformed, duplicate-ID, and oversized event data without changing the room", () => {
   const store = new RoomStore({ codeGenerator: () => "SAFE23" });
+  assert.throws(
+    () => store.createRoom([event("joseon-founded")]),
+    /기본 사건 ID는 협업 사건에 사용할 수 없습니다/
+  );
   assert.throws(() => store.createRoom([event("duplicate"), event("duplicate")]), /중복된 사건 ID/);
   assert.throws(
     () => store.createRoom(Array.from({ length: 201 }, (_, index) => event(`event-${index}`))),
@@ -160,6 +164,12 @@ test("rejects malformed, duplicate-ID, and oversized event data without changing
   );
 
   assert.deepEqual(rejected, { accepted: false, reason: "malformed-event" });
+  const reserved = store.applyOperation(
+    teacher.code,
+    student,
+    operation("joseon-founded", 2, "student-a", { title: "기본 ID 충돌 사건" })
+  );
+  assert.deepEqual(reserved, { accepted: false, reason: "reserved-event-id" });
   assert.deepEqual(store.getSnapshot(teacher.code).events.map((candidate) => candidate.id), ["kept"]);
 });
 
@@ -205,6 +215,21 @@ test("strips unknown identity fields before storing initial events and upserts",
   );
   assert.equal(result.accepted, true);
   assert.equal("studentName" in store.getSnapshot(teacher.code).events.find((candidate) => candidate.id === "upserted"), false);
+});
+
+test("WebSocket server rejects reserved IDs in initial room events", async (t) => {
+  const server = createCollaborationServer({ port: 0 });
+  await server.start();
+  t.after(async () => server.stop());
+
+  const socket = await connect(`ws://127.0.0.1:${server.port}`);
+  const messages = createMessageQueue(socket);
+  t.after(() => socket.close());
+  socket.send(JSON.stringify({ type: "create-room", initialEvents: [event("joseon-founded")] }));
+
+  const response = await messages.take(() => true);
+  assert.equal(response.type, "error");
+  assert.match(response.message, /기본 사건 ID/);
 });
 
 test("WebSocket server gives multiple clients snapshots, keeps teacher authority private, and closes a room", async (t) => {
@@ -350,6 +375,16 @@ test("WebSocket server maps malformed, duplicate, stale, and unauthorized reject
   const malformedMessage = await takeRejection();
   assert.match(malformedMessage, /사건 데이터.*올바르지/);
   assert.doesNotMatch(malformedMessage, /200개/);
+
+  student.send(
+    JSON.stringify({
+      type: "event-operation",
+      operation: operation("joseon-founded", 15, "student-a", { title: "기본 ID 충돌 사건" })
+    })
+  );
+  const reservedMessage = await takeRejection();
+  assert.match(reservedMessage, /기본 사건 ID/);
+  assert.match(reservedMessage, /최신 연표/);
 
   const duplicateOperation = operation("mapped", 20, "student-a", { title: "적용된 변경" });
   student.send(JSON.stringify({ type: "event-operation", operation: duplicateOperation }));

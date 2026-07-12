@@ -1,3 +1,5 @@
+import { isDefaultEventId } from "./defaultEventIds.mjs";
+
 export const COLLABORATION_EVENT_LIMITS = Object.freeze({
   minYear: 1300,
   maxYear: 1700,
@@ -57,6 +59,9 @@ export function validateUserTimelineEvent(event) {
 
   if (!isNonEmptyString(event.id, COLLABORATION_EVENT_LIMITS.maxIdLength)) {
     return invalid("사건 ID 형식이 올바르지 않습니다.");
+  }
+  if (isDefaultEventId(event.id)) {
+    return invalid("기본 사건 ID는 협업 사건에 사용할 수 없습니다.");
   }
   if (!Number.isInteger(event.year) || event.year < COLLABORATION_EVENT_LIMITS.minYear || event.year > COLLABORATION_EVENT_LIMITS.maxYear) {
     return invalid("사건 연도 범위가 올바르지 않습니다.");

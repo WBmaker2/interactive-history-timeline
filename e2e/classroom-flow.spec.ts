@@ -156,13 +156,20 @@ test("update history excludes untabbable controls and restores focus", async ({ 
   const assertConsoleClean = captureUnexpectedConsoleErrors(page);
 
   await page.goto("/");
+  await expect(page).toHaveURL(/\/interactive-history-timeline\/$/);
   const trigger = page.getByRole("button", { name: "업데이트 내역" });
   await trigger.click();
 
   const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
   const closeButton = dialog.getByRole("button", { name: "업데이트 내역 닫기" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("time")).toHaveText(["2026-07-12", "2026-05-05", "2026-04-20"]);
+  await expect(dialog.locator("time")).toHaveText(["2026-07-12", "2026-07-12", "2026-05-05", "2026-04-20"]);
+  await expect(dialog.locator("h3")).toHaveText([
+    "통합 데이터·협업 안정화",
+    "수업 안정성·모바일·협업 개선",
+    "교사용 수업 운영 개선",
+    "디지털 역사 연표 첫 버전"
+  ]);
   await expect(closeButton).toBeFocused();
 
   await closeButton.evaluate((button) => {
