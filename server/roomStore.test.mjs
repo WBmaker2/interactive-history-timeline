@@ -505,6 +505,100 @@ test("malformed JSON followed by leave-room is closed normally by the server", a
   await resolvesWithin(server.stop(), 1_000, "Expected server.stop() after malformed pre-join leave.");
 });
 
+test("leave-room followed immediately by create-room cannot create an orphan room", async (t) => {
+  const roomStore = new RoomStore({ codeGenerator: () => "AR23PH" });
+  const server = createCollaborationServer({ port: 0, roomStore });
+  await server.start();
+  const socket = await connect(`ws://127.0.0.1:${server.port}`);
+  t.after(async () => {
+    socket.terminate();
+    await server.stop();
+  });
+  const closed = waitForCloseEvent(socket);
+
+  // Flush both frames together so the server has the create request before leave closes the socket.
+  socket._socket.cork();
+  const sent = Promise.all([
+    sendWithCallback(socket, JSON.stringify({ type: "leave-room" })),
+    sendWithCallback(
+      socket,
+      JSON.stringify({ type: "create-room", initialEvents: [event("must-not-exist")] })
+    )
+  ]);
+  socket._socket.uncork();
+  await sent;
+
+  const close = await closed;
+  assert.equal(close.code, 1000);
+  assert.equal(close.reason, "left-room");
+  assert.equal(socket.readyState, WebSocket.CLOSED);
+  assert.equal(server.connectionCount, 0);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.throws(() => roomStore.getSnapshot("AR23PH"), /찾을 수 없거나 만료된 방/);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() after back-to-back leave and create.");
+});
+
+test("malformed create-room at exact expiry closes the old room before validation", async (t) => {
+  let now = 45 * HOUR;
+  const roomStore = new RoomStore({ now: () => now, codeGenerator: () => "MF23EX" });
+  const server = createCollaborationServer({ port: 0, roomStore, expiryCheckIntervalMs: 60_000 });
+  await server.start();
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) {
+      socket.terminate();
+    }
+    await server.stop();
+  });
+  const endpoint = `ws://127.0.0.1:${server.port}`;
+
+  const teacher = await connect(endpoint);
+  sockets.push(teacher);
+  const teacherMessages = createMessageQueue(teacher);
+  teacher.send(JSON.stringify({ type: "create-room", initialEvents: [event("expired-room")] }));
+  const teacherSession = await teacherMessages.take((message) => message.type === "room-session");
+
+  const student = await connect(endpoint);
+  sockets.push(student);
+  const studentMessages = createMessageQueue(student);
+  student.send(JSON.stringify({ type: "join-room", code: teacherSession.session.code }));
+  await studentMessages.take((message) => message.type === "room-session");
+  await teacherMessages.take((message) => message.type === "presence" && message.presence === 2);
+
+  const newcomer = await connect(endpoint);
+  sockets.push(newcomer);
+  const newcomerMessages = createMessageQueue(newcomer);
+  const teacherClosed = waitForClose(teacher);
+  const studentClosed = waitForClose(student);
+  now += 6 * HOUR;
+
+  newcomer.send(
+    JSON.stringify({ type: "create-room", initialEvents: [event("invalid", { title: "가".repeat(81) })] })
+  );
+
+  const [teacherEnded, studentEnded] = await Promise.all([
+    teacherMessages.take((message) => message.type === "room-ended"),
+    studentMessages.take((message) => message.type === "room-ended"),
+    teacherClosed,
+    studentClosed
+  ]);
+  assert.equal(teacherEnded.type, "room-ended");
+  assert.equal(studentEnded.type, "room-ended");
+  const validationError = await newcomerMessages.take((message) => message.type === "error");
+  assert.match(validationError.message, /사건 이름 형식/);
+  assert.equal(newcomer.readyState, WebSocket.OPEN);
+  assert.equal(server.connectionCount, 1);
+  assert.throws(() => roomStore.getSnapshot("MF23EX"), /찾을 수 없거나 만료된 방/);
+
+  const newcomerClosed = waitForCloseEvent(newcomer);
+  newcomer.send(JSON.stringify({ type: "leave-room" }));
+  const close = await newcomerClosed;
+  assert.equal(close.code, 1000);
+  assert.equal(close.reason, "left-room");
+  assert.equal(server.connectionCount, 0);
+  await resolvesWithin(server.stop(), 1_000, "Expected server.stop() after malformed creation expiry cleanup.");
+});
+
 test("server closes expired room sockets before reusing their code during creation", async (t) => {
   let now = 40 * HOUR;
   const roomStore = new RoomStore({ now: () => now, codeGenerator: () => "RC23DE" });
@@ -615,6 +709,18 @@ function connect(endpoint) {
     const socket = new WebSocket(endpoint);
     socket.once("open", () => resolve(socket));
     socket.once("error", reject);
+  });
+}
+
+function sendWithCallback(socket, message) {
+  return new Promise((resolve, reject) => {
+    socket.send(message, (error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve();
+    });
   });
 }
 

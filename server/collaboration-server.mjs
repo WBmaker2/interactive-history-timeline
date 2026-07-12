@@ -67,14 +67,15 @@ export function createCollaborationServer({
   };
 
   function handleMessage(context, data) {
-    const message = parseMessage(data);
-    const creationOwnsExpiry = message?.type === "create-room" && !context.session;
-    if (!creationOwnsExpiry) {
-      expireRoomsAndCloseConnections();
-      if (!connections.has(context.socket)) {
-        return;
-      }
+    if (!connections.has(context.socket)) {
+      return;
     }
+    expireRoomsAndCloseConnections();
+    if (!connections.has(context.socket)) {
+      return;
+    }
+
+    const message = parseMessage(data);
     if (!message) {
       send(context.socket, { type: "error", message: "올바르지 않은 협업 요청입니다." });
       return;
