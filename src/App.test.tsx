@@ -6,6 +6,7 @@ import App from "./App";
 import { EventImage } from "./components/EventImage";
 import { ROOM_CODE_LENGTH } from "./collaboration/protocol";
 import { defaultEvents } from "./data/defaultEvents";
+import { APP_UPDATES } from "./data/appUpdates";
 import { compressImageFile } from "./lib/imageProcessing";
 import { getStarterLessonPacks } from "./lib/lessonPack";
 import { USER_EVENTS_STORAGE_KEY } from "./lib/storage";
@@ -75,6 +76,27 @@ function ensureLocalStorage(): Storage {
   return existing;
 }
 
+function ensureDialogApi(): void {
+  if (typeof HTMLDialogElement.prototype.showModal !== "function") {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value: function showModal(this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      }
+    });
+  }
+
+  if (typeof HTMLDialogElement.prototype.close !== "function") {
+    Object.defineProperty(HTMLDialogElement.prototype, "close", {
+      configurable: true,
+      value: function close(this: HTMLDialogElement) {
+        this.removeAttribute("open");
+        this.dispatchEvent(new Event("close"));
+      }
+    });
+  }
+}
+
 describe("App", () => {
   function getImportFileInput(): HTMLInputElement {
     return screen.getByLabelText("JSON 파일 선택", { selector: "input" });
@@ -82,6 +104,7 @@ describe("App", () => {
 
   beforeEach(() => {
     ensureLocalStorage().clear();
+    ensureDialogApi();
     vi.restoreAllMocks();
     vi.mocked(compressImageFile).mockReset();
   });
@@ -102,6 +125,66 @@ describe("App", () => {
     expect(guideLink).toHaveAttribute("href", TEACHER_GUIDE_URL);
     expect(guideLink).toHaveAttribute("target", "_blank");
     expect(guideLink).toHaveAttribute("rel", "noreferrer");
+  });
+
+  it("opens the update history dialog with the three dated releases in newest-first order", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "업데이트 내역" }));
+
+    const dialog = screen.getByRole("dialog", { name: "업데이트 내역" });
+    expect(dialog).toHaveAttribute("open");
+    expect(within(dialog).getByRole("heading", { name: "업데이트 내역" })).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("time").map((time) => time.getAttribute("datetime"))).toEqual([
+      "2026-07-12",
+      "2026-05-05",
+      "2026-04-20"
+    ]);
+    expect(APP_UPDATES).toEqual([
+      {
+        date: "2026-07-12",
+        kind: "개선",
+        title: "수업 안정성·모바일·협업 개선",
+        details: ["안전한 저장과 가져오기", "모바일 작업 탭과 시간 간격", "이미지 처리와 교사방 협업"]
+      },
+      {
+        date: "2026-05-05",
+        kind: "개선",
+        title: "교사용 수업 운영 개선",
+        details: ["사건 수정·삭제", "모둠 정보와 수업 주제팩", "교사용 수업 가이드"]
+      },
+      {
+        date: "2026-04-20",
+        kind: "개발",
+        title: "디지털 역사 연표 첫 버전",
+        details: ["사건 입력과 연도순 정렬", "가로·세로 연표", "JSON 저장과 불러오기"]
+      }
+    ]);
+  });
+
+  it("closes update history with its close button and restores focus to the trigger", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const trigger = screen.getByRole("button", { name: "업데이트 내역" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "업데이트 내역 닫기" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "업데이트 내역" })).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+  });
+
+  it("closes update history with Escape and restores focus to the trigger", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const trigger = screen.getByRole("button", { name: "업데이트 내역" });
+    await user.click(trigger);
+    fireEvent(screen.getByRole("dialog", { name: "업데이트 내역" }), new Event("cancel", { cancelable: true }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "업데이트 내역" })).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
   });
 
   it("shows Korean teacher-room controls and accurately labels the same-browser demo transport", async () => {

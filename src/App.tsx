@@ -7,6 +7,7 @@ import { MobileWorkspaceNav, type MobileWorkspaceTab } from "./components/Mobile
 import { StatusToast } from "./components/StatusToast";
 import { Timeline } from "./components/Timeline";
 import { Toolbar } from "./components/Toolbar";
+import { UpdateHistory } from "./components/UpdateHistory";
 import { defaultEvents } from "./data/defaultEvents";
 import { buildStarterLessonPayload, getStarterLessonPacks } from "./lib/lessonPack";
 import { createUserEvent, parseImportedEvents, sortEvents } from "./lib/timeline";
@@ -39,6 +40,7 @@ export default function App() {
   );
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<MobileWorkspaceTab>("input");
+  const [isUpdateHistoryOpen, setIsUpdateHistoryOpen] = useState(false);
   const [focusTarget, setFocusTarget] = useState<MobileWorkspaceTab | null>(null);
   const [formResetVersion, setFormResetVersion] = useState(0);
   const [eventsSaveRequestVersion, setEventsSaveRequestVersion] = useState(0);
@@ -343,6 +345,11 @@ export default function App() {
             조선의 건국부터 병자호란까지 주요 사건을 살펴보고, 모둠에서 조사한 사건을 직접 더해
             보세요.
           </p>
+          <div className="header-utilities">
+            <button className="update-history-trigger" type="button" onClick={() => setIsUpdateHistoryOpen(true)}>
+              업데이트 내역
+            </button>
+          </div>
         </div>
         <Toolbar
           starterPackId={starterPackId}
@@ -359,6 +366,8 @@ export default function App() {
         />
         <MobileWorkspaceNav activeTab={activeWorkspaceTab} onTabChange={setActiveWorkspaceTab} />
       </header>
+
+      <UpdateHistory isOpen={isUpdateHistoryOpen} onRequestClose={() => setIsUpdateHistoryOpen(false)} />
 
       <ClassSummary events={events} selectedEvent={selectedEvent} userEventCount={userEvents.length} />
 

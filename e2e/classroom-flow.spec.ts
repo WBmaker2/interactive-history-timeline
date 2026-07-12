@@ -1,0 +1,143 @@
+import { expect, test, type Page } from "@playwright/test";
+
+function captureUnexpectedConsoleErrors(page: Page, allowed: RegExp[] = []): () => void {
+  const messages: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() !== "error") {
+      return;
+    }
+
+    const text = message.text();
+    if (!allowed.some((pattern) => pattern.test(text))) {
+      messages.push(text);
+    }
+  });
+  page.on("pageerror", (error) => messages.push(error.message));
+
+  return () => expect(messages).toEqual([]);
+}
+
+async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+    .toBe(true);
+}
+
+async function addEvent(
+  page: Page,
+  { year, title, description, imageUrl }: { year: number; title: string; description: string; imageUrl?: string }
+): Promise<void> {
+  await page.getByLabel("연도").fill(String(year));
+  await page.getByLabel("사건 이름").fill(title);
+  await page.getByLabel("설명").fill(description);
+
+  if (imageUrl) {
+    await page.locator("details.optional-event-fields > summary").click();
+    await page.getByLabel("이미지 URL 선택").fill(imageUrl);
+  }
+
+  await page.getByRole("button", { name: "사건 추가" }).click();
+  await expect(page.getByRole("button", { name: new RegExp(title) })).toBeVisible();
+}
+
+test("mobile add-select-edit flow keeps the active panel visible", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "모바일 작업 탭 흐름은 모바일 프로젝트에서 확인합니다.");
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page);
+
+  await page.goto("/");
+  await addEvent(page, {
+    year: 1500,
+    title: "모바일 조사 사건",
+    description: "모바일 작업 탭 이동을 확인하는 학생 조사 사건입니다."
+  });
+
+  await expect(page.getByRole("tab", { name: "연표" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#workspace-timeline")).toBeVisible();
+  expect((await page.locator("#workspace-timeline").boundingBox())?.y).toBeLessThan(844);
+
+  await page.getByRole("button", { name: /모바일 조사 사건/ }).click();
+  await expect(page.getByRole("tab", { name: "상세" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#workspace-detail")).toBeVisible();
+
+  await page.getByRole("button", { name: "사건 수정" }).click();
+  await expect(page.getByRole("tab", { name: "입력" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("연도")).toBeFocused();
+
+  await expectNoHorizontalOverflow(page);
+  assertConsoleClean();
+});
+
+test("starter pack application emits no duplicate-key console error", async ({ page }) => {
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page);
+
+  await page.goto("/");
+  await page.locator("details.teacher-tools > summary").click();
+  await page.getByRole("button", { name: "예시 수업팩 적용" }).click();
+
+  await expect(page.getByRole("status")).toContainText("예시 수업팩을 연표에 적용했습니다");
+  await expect(page.getByRole("button", { name: /측우기 제작/ })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  assertConsoleClean();
+});
+
+test("filters and year-gap labels remain usable on desktop and mobile", async ({ page }, testInfo) => {
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page);
+
+  await page.goto("/");
+  if (testInfo.project.name === "mobile") {
+    await page.getByRole("tab", { name: "연표" }).click();
+  }
+  const gapLabel = page.getByText("146년 뒤", { exact: true });
+  await gapLabel.scrollIntoViewIfNeeded();
+  await expect(gapLabel).toBeVisible();
+
+  await page.getByLabel("사건 검색").fill("임진왜란");
+  await expect(page.getByRole("button", { name: /임진왜란/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "필터 초기화" })).toBeVisible();
+  await page.getByRole("button", { name: "필터 초기화" }).click();
+
+  await page.getByRole("button", { name: "세로 보기" }).click();
+  await expect(page.getByRole("button", { name: "세로 보기" })).toHaveAttribute("aria-pressed", "true");
+  await expect(gapLabel).toBeVisible();
+
+  await expectNoHorizontalOverflow(page);
+  assertConsoleClean();
+});
+
+test("broken remote images fall back to the history badge", async ({ page }) => {
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page, [/Failed to load resource.*404/i]);
+  await page.route("https://images.example.test/broken-history.png", (route) =>
+    route.fulfill({ status: 404, contentType: "image/png", body: "" })
+  );
+
+  await page.goto("/");
+  await addEvent(page, {
+    year: 1640,
+    title: "원격 이미지 실패 사건",
+    description: "불러오지 못한 원격 이미지는 역사 배지로 바뀌어야 합니다.",
+    imageUrl: "https://images.example.test/broken-history.png"
+  });
+  await page.getByRole("button", { name: /원격 이미지 실패 사건/ }).click();
+
+  await expect(page.locator(".detail-media .detail-badge")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  assertConsoleClean();
+});
+
+test("update history opens, lists dated releases, and restores focus", async ({ page }) => {
+  const assertConsoleClean = captureUnexpectedConsoleErrors(page);
+
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "업데이트 내역" });
+  await trigger.click();
+
+  const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("time")).toHaveText(["2026-07-12", "2026-05-05", "2026-04-20"]);
+  await expectNoHorizontalOverflow(page);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  assertConsoleClean();
+});

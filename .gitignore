@@ -1,6 +1,10 @@
 .superpowers/
 .worktrees/
 .playwright-cli/
+.playwright-mcp/
+playwright-report/
+test-results/
+blob-report/
 node_modules/
 .vite/
 dist/
