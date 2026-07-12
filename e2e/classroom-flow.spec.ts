@@ -152,7 +152,7 @@ test("broken remote images fall back to the history badge", async ({ page }) => 
   assertConsoleClean();
 });
 
-test("update history opens, lists dated releases, and restores focus", async ({ page }) => {
+test("update history excludes untabbable controls and restores focus", async ({ page }) => {
   const assertConsoleClean = captureUnexpectedConsoleErrors(page);
 
   await page.goto("/");
@@ -165,10 +165,25 @@ test("update history opens, lists dated releases, and restores focus", async ({ 
   await expect(dialog.locator("time")).toHaveText(["2026-07-12", "2026-05-05", "2026-04-20"]);
   await expect(closeButton).toBeFocused();
 
+  await closeButton.evaluate((button) => {
+    const untabbableLink = document.createElement("a");
+    untabbableLink.href = "#ignored-update-link";
+    untabbableLink.tabIndex = -1;
+    untabbableLink.textContent = "탭 제외 링크";
+    const hiddenButton = document.createElement("button");
+    hiddenButton.type = "button";
+    hiddenButton.style.display = "none";
+    hiddenButton.textContent = "숨김 버튼";
+    button.after(untabbableLink, hiddenButton);
+  });
+
   await page.keyboard.press("Tab");
   await expect(closeButton).toBeFocused();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  await closeButton.focus();
   await page.keyboard.press("Shift+Tab");
   await expect(closeButton).toBeFocused();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
   await expectNoHorizontalOverflow(page);
 
   await page.keyboard.press("Escape");

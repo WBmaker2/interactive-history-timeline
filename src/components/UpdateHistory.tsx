@@ -16,6 +16,27 @@ type UpdateHistoryProps = {
   onRequestClose: () => void;
 };
 
+function isActuallyTabbable(element: HTMLElement, dialog: HTMLDialogElement) {
+  if (
+    element.tabIndex < 0 ||
+    element.hasAttribute("disabled") ||
+    element.matches(":disabled") ||
+    element.closest("[hidden], [inert], [aria-hidden='true']")
+  ) {
+    return false;
+  }
+
+  const view = element.ownerDocument.defaultView;
+  for (let current: HTMLElement | null = element; current && current !== dialog; current = current.parentElement) {
+    const style = view?.getComputedStyle(current);
+    if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function keepTabFocusInsideDialog(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== "Tab") {
     return;
@@ -23,7 +44,7 @@ function keepTabFocusInsideDialog(event: KeyboardEvent<HTMLDialogElement>) {
 
   const dialog = event.currentTarget;
   const controls = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR)).filter(
-    (element) => !element.closest("[hidden], [inert], [aria-hidden='true']")
+    (element) => isActuallyTabbable(element, dialog)
   );
 
   if (controls.length === 0) {

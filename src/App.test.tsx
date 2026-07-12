@@ -187,7 +187,7 @@ describe("App", () => {
     expect(trigger).toHaveFocus();
   });
 
-  it("keeps Tab and Shift+Tab focus inside the update history dialog", async () => {
+  it("ignores untabbable and CSS-hidden controls when looping update history focus", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -195,15 +195,30 @@ describe("App", () => {
 
     const dialog = screen.getByRole("dialog", { name: "업데이트 내역" });
     const closeButton = within(dialog).getByRole("button", { name: "업데이트 내역 닫기" });
+    const untabbableLink = document.createElement("a");
+    untabbableLink.href = "#ignored-update-link";
+    untabbableLink.tabIndex = -1;
+    untabbableLink.textContent = "탭 제외 링크";
+    const hiddenButton = document.createElement("button");
+    hiddenButton.type = "button";
+    hiddenButton.style.display = "none";
+    hiddenButton.textContent = "숨김 버튼";
+    closeButton.after(untabbableLink, hiddenButton);
+
+    expect(untabbableLink).toHaveAttribute("tabindex", "-1");
+    expect(hiddenButton).not.toBeVisible();
     expect(closeButton).toHaveFocus();
 
     await user.tab();
     expect(closeButton).toHaveFocus();
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).not.toBe(document.body);
 
+    closeButton.focus();
     await user.tab({ shift: true });
     expect(closeButton).toHaveFocus();
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it("shows Korean teacher-room controls and accurately labels the same-browser demo transport", async () => {
